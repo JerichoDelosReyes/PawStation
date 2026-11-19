@@ -118,7 +118,7 @@ export default function InverseCorner({
   switch (quadrant) {
     case "tl":
       // Fills (0,0) corner, concave circular scoop from (r,0) to (0,r) around center (r,r)
-      // Extend straight mounting edges by 1.5px to eliminate subpixel rounding gaps on Retina/Vercel
+      // Extend straight mounting edges by 1.5px to eliminate subpixel rounding gaps on Retina displays
       pathD = `M -1.5,-1.5 L ${r},-1.5 L ${r},0 A ${r},${r} 0 0 0 0,${r} L -1.5,${r} Z`;
       break;
     case "tr":

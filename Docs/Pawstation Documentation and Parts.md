@@ -299,7 +299,7 @@ Store the target host in environment variables or configure it directly in the w
 
 ### 6.4 Hosting
 
-Deploy from a GitHub repository to Vercel, with `NEXT_PUBLIC_ESP32_HOST` set in environment variables (or configured locally via browser storage).
+Deploy from a GitHub repository to your preferred hosting platform, with `NEXT_PUBLIC_ESP32_HOST` set in environment variables (or configured locally via browser storage).
 
 ### 6.5 Security note
 

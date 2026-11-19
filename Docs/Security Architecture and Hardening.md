@@ -161,7 +161,7 @@ Firmware-level protections prevent hardware destruction or safety hazards to pet
 
 ### 5.2 Content Security Policy (CSP) & HTTP Headers
 
-When deploying to Vercel, configure strict security headers:
+When deploying to production, configure strict security headers:
 
 ```http
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co ws://*.local:* http://*.local:* ws://192.168.*:* http://192.168.*:*; img-src 'self' data: https:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; frame-ancestors 'none';
