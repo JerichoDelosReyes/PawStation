@@ -15,7 +15,7 @@ import {
   CheckIcon,
   RefreshIcon,
 } from "./Icons";
-import { usePawStation, isValidStationHost, isPrivateHost } from "@/lib/station";
+import { usePawStation, isValidStationHost, isPrivateHost, buildHttpUrl } from "@/lib/station";
 
 interface HardwareDiagnosticsDrawerProps {
   isOpen: boolean;
@@ -294,10 +294,19 @@ export default function HardwareDiagnosticsDrawer({
       const probeTimeout = setTimeout(() => controller.abort(), 2500);
 
       try {
-        const probeRes = await fetch(
+        // Server probe only works when the dashboard server shares the ESP32's network.
+        // A cloud host (Vercel) cannot, so fall back to probing from the browser.
+        let probeRes = await fetch(
           `/api/station/telemetry?host=${encodeURIComponent(trimmed)}`,
           { signal: controller.signal }
-        );
+        ).catch(() => null);
+
+        if (!probeRes?.ok) {
+          probeRes = await fetch(buildHttpUrl(trimmed, "/api/telemetry"), {
+            signal: AbortSignal.timeout(4000),
+            cache: "no-store",
+          });
+        }
         clearTimeout(probeTimeout);
 
         if (probeRes.ok) {

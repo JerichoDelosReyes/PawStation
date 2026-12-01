@@ -120,7 +120,7 @@ function buildWsUrl(host: string): string {
   return `ws://${cleanHost.replace(/\/+$/, "")}`;
 }
 
-function buildHttpUrl(host: string, path: string): string {
+export function buildHttpUrl(host: string, path: string): string {
   let cleanHost = host.trim();
   cleanHost = cleanHost.replace(/^(ws:\/\/|wss:\/\/|http:\/\/|https:\/\/)/, "");
   // Strip WebSocket port :81 so HTTP requests go to standard port 80

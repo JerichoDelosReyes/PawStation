@@ -40,3 +40,6 @@ Thumbs.db
 *.sln
 *.sw?
 
+
+# Local SanuDesk board data (may contain pasted secrets)
+sanudesk/
