@@ -25,6 +25,7 @@ import { usePawStation, useScheduleTelemetry, type StationStatus } from "@/lib/s
 import { supabase } from "@/lib/supabase";
 import { dbSync } from "@/lib/database-sync";
 import { useAuth } from "@/lib/auth-context";
+import CatTagSelect from "./CatTagSelect";
 
 const MOBILE_NAV_TABS = [
   { id: 0 as const, label: "Companion", icon: CatIcon },
@@ -34,6 +35,7 @@ const MOBILE_NAV_TABS = [
 
 interface CatVisit {
   id: string;
+  cat_id: string | null;
   visit_start: string;
   peak_weight_g: number;
   duration_seconds: number | null;
@@ -97,7 +99,11 @@ function LiveStation({
     lastSentSchedule,
   } = usePawStation();
 
-  const { user } = useAuth();
+  const { user, cats } = useAuth();
+  // With one cat, visits are tagged automatically. With more, the owner chooses.
+  const soleCatId = cats.length === 1 ? cats[0].id : null;
+  const soleCatIdRef = useRef<string | null>(null);
+  soleCatIdRef.current = soleCatId;
   const scheduleData = useScheduleTelemetry();
 
   // Local visits state (starts empty for new accounts; populated from database or realtime telemetry)
@@ -158,6 +164,7 @@ function LiveStation({
 
     const newVisit: CatVisit = {
       id: createVisitId(),
+      cat_id: soleCatIdRef.current,
       visit_start: new Date(active.startedAt).toISOString(),
       peak_weight_g: Math.max(0, active.peakWeight),
       // If the station dropped mid-visit, the departure time is unknown
@@ -170,6 +177,7 @@ function LiveStation({
     dbSync.recordVisit({
       id: newVisit.id,
       userId: user?.id,
+      catId: newVisit.cat_id,
       visitStart: newVisit.visit_start,
       peakWeightG: newVisit.peak_weight_g,
       durationSeconds: newVisit.duration_seconds,
@@ -231,6 +239,7 @@ function LiveStation({
           setCatVisits(
             data.map((row: any) => ({
               id: row.id,
+              cat_id: row.cat_id ?? null,
               visit_start: row.visit_start,
               peak_weight_g: Number(row.peak_weight_g),
               duration_seconds: row.duration_seconds ?? null,
@@ -254,12 +263,22 @@ function LiveStation({
           setCatVisits((prev) => [
             {
               id: newRow.id,
+              cat_id: newRow.cat_id ?? null,
               visit_start: newRow.visit_start,
               peak_weight_g: Number(newRow.peak_weight_g),
               duration_seconds: newRow.duration_seconds ?? null,
             },
             ...prev.filter((v) => v.id !== newRow.id),
           ].slice(0, VISIT_FETCH_LIMIT));
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "cat_visits" },
+        (payload) => {
+          if (!mounted) return;
+          const row = payload.new as any;
+          setCatVisits((prev) => prev.map((v) => (v.id === row.id ? { ...v, cat_id: row.cat_id ?? null } : v)));
         }
       )
       .subscribe();
@@ -269,6 +288,17 @@ function LiveStation({
       supabase.removeChannel(channel);
     };
   }, [user?.id]);
+
+  const handleTagVisit = async (visit: CatVisit, catId: string | null) => {
+    const setTag = (value: string | null) =>
+      setCatVisits((prev) => prev.map((v) => (v.id === visit.id ? { ...v, cat_id: value } : v)));
+    setTag(catId);
+    if (!(await dbSync.assignVisitCat(visit.id, catId))) {
+      setTag(visit.cat_id);
+      setLastAction("Could Not Save Cat Tag");
+      setTimeout(() => setLastAction(null), 3000);
+    }
+  };
 
   const handleCommand = (cmd: "dispense" | "pump" | "tare", label: string) => {
     if (commandCooldown || !isStationOnline) return;
@@ -297,6 +327,7 @@ function LiveStation({
     setLastAction("Visit Entry Recorded");
     const manualVisit: CatVisit = {
       id: createVisitId(),
+      cat_id: soleCatId,
       visit_start: new Date().toISOString(),
       peak_weight_g: Math.max(0, live.weight),
       duration_seconds: null,
@@ -307,6 +338,7 @@ function LiveStation({
     dbSync.recordVisit({
       id: manualVisit.id,
       userId: user?.id,
+      catId: manualVisit.cat_id,
       visitStart: manualVisit.visit_start,
       peakWeightG: manualVisit.peak_weight_g,
       durationSeconds: manualVisit.duration_seconds,
@@ -918,42 +950,51 @@ function LiveStation({
                         No Platform Visits Yet
                       </span>
                       <span className="text-[10px] text-neutral-400 dark:text-neutral-500 max-w-[220px]">
-                        Visits will log automatically when {catName} steps on the scale.
+                        Visits will log automatically when {cats.length > 1 ? "a cat" : catName} steps on the scale.
                       </span>
                     </div>
                   ) : (
-                    catVisits.slice(0, RECENT_VISITS_SHOWN).map((v, idx) => (
-                      <button
-                        type="button"
-                        onClick={onOpenHistory}
-                        aria-label={`Open history, visit ${formatTimeAgo(v.visit_start)}`}
-                        key={v.id || idx}
-                        className="w-full text-left cursor-pointer p-2.5 rounded-[18px] bg-[#D7E5C1] dark:bg-[#202E1B] text-[#243F14] dark:text-[#CBE5A8] flex items-center justify-between shadow-sm transition-all hover:scale-[1.01]"
-                      >
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-white/40 dark:bg-white/10 flex items-center justify-center font-bold">
-                            <CatIcon className="w-3.5 h-3.5 fill-current" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[12px] font-bold">
-                                {catName} on Scale
-                              </span>
-                              <span className="text-[8.5px] px-1.5 py-0.2 rounded-full bg-white/50 dark:bg-white/20 font-mono">
-                                Scale Log
+                    catVisits.slice(0, RECENT_VISITS_SHOWN).map((v, idx) => {
+                      const visitCat = cats.find((c) => c.id === v.cat_id);
+                      const visitName = visitCat?.catName ?? (cats.length > 0 ? "Unassigned" : catName);
+                      return (
+                        <div
+                          key={v.id || idx}
+                          className="w-full p-2.5 rounded-[18px] bg-[#D7E5C1] dark:bg-[#202E1B] text-[#243F14] dark:text-[#CBE5A8] flex items-center justify-between gap-2 shadow-sm"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className="w-7 h-7 rounded-full bg-white/40 dark:bg-white/10 flex items-center justify-center font-bold shrink-0">
+                              <CatIcon className="w-3.5 h-3.5 fill-current" />
+                            </div>
+                            <div className="min-w-0">
+                              <span className="text-[12px] font-bold block truncate">{visitName} on Scale</span>
+                              <span className="text-[10px] opacity-80 block font-mono">
+                                {formatTimeAgo(v.visit_start)} · {v.peak_weight_g.toFixed(0)}g
                               </span>
                             </div>
-                            <span className="text-[10px] opacity-80 block font-mono">
-                              {formatTimeAgo(v.visit_start)} · {v.peak_weight_g.toFixed(0)}g
-                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {cats.length > 1 && (
+                              <CatTagSelect
+                                cats={cats}
+                                value={v.cat_id}
+                                onChange={(catId) => handleTagVisit(v, catId)}
+                                label={`Cat for visit ${formatTimeAgo(v.visit_start)}`}
+                              />
+                            )}
+                            <button
+                              type="button"
+                              onClick={onOpenHistory}
+                              aria-label={`Open history, visit ${formatTimeAgo(v.visit_start)}`}
+                              className="w-7 h-7 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 flex items-center justify-center shadow-sm cursor-pointer"
+                            >
+                              <ArrowRightIcon className="w-3 h-3" />
+                            </button>
                           </div>
                         </div>
-
-                        <div className="w-7 h-7 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 flex items-center justify-center shadow-sm">
-                          <ArrowRightIcon className="w-3 h-3" />
-                        </div>
-                      </button>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>

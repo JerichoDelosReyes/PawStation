@@ -5,7 +5,7 @@ import type { TelemetryData } from "./station";
 
 export interface PendingSyncItem {
   id: string;
-  type: "visit" | "profile" | "telemetry" | "command";
+  type: "visit" | "telemetry" | "command";
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -104,6 +104,17 @@ class DatabaseSyncService {
     return null;
   }
 
+  private async insertVisit(payload: Record<string, unknown>) {
+    const result = await supabase.from("cat_visits").insert(payload);
+    // PGRST204 = unknown column: the multi-cat migration is not applied yet, so save the visit untagged
+    if (result.error?.code === "PGRST204" && "cat_id" in payload) {
+      const untagged = { ...payload };
+      delete untagged.cat_id;
+      return supabase.from("cat_visits").insert(untagged);
+    }
+    return result;
+  }
+
   /**
    * Records a cat visit directly to Supabase with in-memory offline queue fallback
    */
@@ -111,6 +122,7 @@ class DatabaseSyncService {
     id?: string;
     userId?: string | null;
     stationId?: string | null;
+    catId?: string | null;
     visitStart: string;
     peakWeightG: number;
     durationSeconds?: number | null;
@@ -120,6 +132,7 @@ class DatabaseSyncService {
     const payload = {
       ...(isUuid ? { id: visit.id } : {}),
       user_id: visit.userId || null,
+      ...(visit.catId ? { cat_id: visit.catId } : {}),
       station_id: visit.stationId || this.currentStationId || null,
       visit_start: visit.visitStart,
       peak_weight_g: visit.peakWeightG,
@@ -128,7 +141,7 @@ class DatabaseSyncService {
 
     if (this.isOnline) {
       try {
-        const { error } = await supabase.from("cat_visits").insert(payload);
+        const { error } = await this.insertVisit(payload);
         if (!error) {
           return true;
         }
@@ -149,37 +162,26 @@ class DatabaseSyncService {
   }
 
   /**
-   * Synchronizes cat profile to Supabase with in-memory offline fallback
+   * Tags a visit with a cat, or clears the tag. Returns false if nothing was saved.
    */
-  public async syncProfile(userId: string, profile: { catName: string; catBreed: string; stationName: string }): Promise<boolean> {
-    const payload = {
-      user_id: userId,
-      cat_name: profile.catName,
-      cat_breed: profile.catBreed,
-      station_name: profile.stationName,
-      updated_at: new Date().toISOString(),
-    };
-
-    if (this.isOnline) {
-      try {
-        const { error } = await supabase.from("cat_profiles").upsert(payload, { onConflict: "user_id" });
-        if (!error) {
-          return true;
-        }
-      } catch {
-        /* fall through to queue */
-      }
+  public async assignVisitCat(visitId: string, catId: string | null): Promise<boolean> {
+    // A visit still waiting to upload is tagged in the queue
+    const queued = this.queue.find((item) => item.type === "visit" && item.id === visitId);
+    if (queued) {
+      queued.payload = { ...queued.payload, cat_id: catId };
+      return true;
     }
 
-    // Queue in memory
-    this.queue.push({
-      id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-      type: "profile",
-      payload,
-      createdAt: new Date().toISOString(),
-    });
-    this.notifyListeners();
-    return false;
+    try {
+      const { data, error } = await supabase
+        .from("cat_visits")
+        .update({ cat_id: catId })
+        .eq("id", visitId)
+        .select("id");
+      return !error && Boolean(data?.length);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -272,12 +274,7 @@ class DatabaseSyncService {
     for (const item of this.queue) {
       try {
         if (item.type === "visit") {
-          const { error } = await supabase.from("cat_visits").insert(item.payload);
-          if (error) remaining.push(item);
-        } else if (item.type === "profile") {
-          const { error } = await supabase
-            .from("cat_profiles")
-            .upsert(item.payload, { onConflict: "user_id" });
+          const { error } = await this.insertVisit(item.payload);
           if (error) remaining.push(item);
         }
       } catch {

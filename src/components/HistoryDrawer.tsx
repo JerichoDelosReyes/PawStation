@@ -4,6 +4,9 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CloseIcon, ClockIcon, RefreshIcon } from "./Icons";
 import { supabase } from "@/lib/supabase";
+import { dbSync } from "@/lib/database-sync";
+import { useAuth } from "@/lib/auth-context";
+import CatTagSelect from "./CatTagSelect";
 
 interface HistoryDrawerProps {
   isOpen: boolean;
@@ -14,6 +17,7 @@ interface HistoryDrawerProps {
 
 interface VisitRow {
   id: string;
+  cat_id?: string | null;
   visit_start: string;
   peak_weight_g: number;
   duration_seconds: number | null;
@@ -146,6 +150,29 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
   const [feedings, setFeedings] = useState<FeedingRow[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [reloadKey, setReloadKey] = useState(0);
+  const { cats, catProfile } = useAuth();
+  const [catFilter, setCatFilter] = useState<"selected" | "unassigned" | "all">("selected");
+  const [tagError, setTagError] = useState(false);
+
+  const multiCat = cats.length > 1;
+  const shownVisits = !multiCat
+    ? visits
+    : visits.filter((v) => {
+        const owner = cats.find((c) => c.id === v.cat_id);
+        if (catFilter === "all") return true;
+        return catFilter === "unassigned" ? !owner : owner?.id === catProfile?.id;
+      });
+
+  const handleTagVisit = async (visit: VisitRow, catId: string | null) => {
+    const setTag = (value: string | null | undefined) =>
+      setVisits((prev) => prev.map((v) => (v.id === visit.id ? { ...v, cat_id: value } : v)));
+    setTagError(false);
+    setTag(catId);
+    if (!(await dbSync.assignVisitCat(visit.id, catId))) {
+      setTag(visit.cat_id);
+      setTagError(true);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -170,7 +197,7 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
         const [visitResult, feedingResult] = await Promise.all([
           supabase
             .from("cat_visits")
-            .select("id, visit_start, peak_weight_g, duration_seconds")
+            .select("*")
             .eq("user_id", userId)
             .gte("visit_start", since.toISOString())
             .order("visit_start", { ascending: false })
@@ -204,7 +231,7 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
     };
   }, [isOpen, days, userId, reloadKey]);
 
-  const count = tab === "feedings" ? feedings.length : visits.length;
+  const count = tab === "feedings" ? feedings.length : shownVisits.length;
 
   const pill = (active: boolean) =>
     `py-1.5 px-3.5 rounded-full text-[11.5px] font-bold transition-all cursor-pointer ${
@@ -247,7 +274,7 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
                   <ClockIcon className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-[15px] font-bold tracking-tight">{catName}&apos;s History</h2>
+                  <h2 className="text-[15px] font-bold tracking-tight">{multiCat && catFilter !== "selected" ? "Cat" : `${catName}'s`} History</h2>
                   <p className="text-[11px] text-neutral-500 dark:text-neutral-400">Feedings, visits and weight</p>
                 </div>
               </div>
@@ -287,7 +314,36 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
                 ))}
               </div>
 
-              {loadState === "ready" && <WeightTrend visits={visits} />}
+              {multiCat && (
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter visits by cat">
+                  {(
+                    [
+                      { id: "selected", label: catName },
+                      { id: "unassigned", label: "Unassigned" },
+                      { id: "all", label: "All Cats" },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      aria-pressed={catFilter === f.id}
+                      onClick={() => setCatFilter(f.id)}
+                      className={pill(catFilter === f.id)}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* A weight trend only makes sense for one cat */}
+              {loadState === "ready" && (!multiCat || catFilter === "selected") && <WeightTrend visits={shownVisits} />}
+
+              {tagError && (
+                <p role="alert" className="text-[12px] text-rose-600 dark:text-rose-400">
+                  Could not save the cat tag. Try again.
+                </p>
+              )}
 
               <div className="flex gap-1.5">
                 {TABS.map((t) => (
@@ -299,7 +355,7 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
                     className={pill(tab === t.id)}
                   >
                     {t.label}
-                    {loadState === "ready" && ` (${t.id === "feedings" ? feedings.length : visits.length})`}
+                    {loadState === "ready" && ` (${t.id === "feedings" ? feedings.length : shownVisits.length})`}
                   </button>
                 ))}
               </div>
@@ -348,7 +404,7 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
 
               {loadState === "ready" &&
                 tab === "visits" &&
-                groupByDay(visits, (v) => v.visit_start).map(([day, rows]) => (
+                groupByDay(shownVisits, (v) => v.visit_start).map(([day, rows]) => (
                   <section key={day} className="space-y-1.5">
                     <h3 className={dayHeading}>
                       {day} · {rows.length} {rows.length === 1 ? "visit" : "visits"}
@@ -360,6 +416,14 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
                         <span className="text-[11px] text-neutral-500">
                           {v.duration_seconds == null ? "Duration unknown" : `${v.duration_seconds} s`}
                         </span>
+                        {multiCat && (
+                          <CatTagSelect
+                            cats={cats}
+                            value={v.cat_id ?? null}
+                            onChange={(catId) => handleTagVisit(v, catId)}
+                            label={`Cat for visit at ${formatTime(v.visit_start)}`}
+                          />
+                        )}
                       </div>
                     ))}
                   </section>
@@ -367,6 +431,10 @@ export default function HistoryDrawer({ isOpen, onClose, userId, catName }: Hist
 
               {loadState === "ready" && (visits.length === ROW_LIMIT || feedings.length === ROW_LIMIT) && (
                 <p className="text-[11px] text-neutral-500">Showing the latest {ROW_LIMIT} records only.</p>
+              )}
+
+              {multiCat && (
+                <p className="text-[10.5px] text-neutral-500">Feedings are shared by all cats on this feeder.</p>
               )}
 
               <p className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] text-[10.5px] leading-relaxed text-neutral-500">

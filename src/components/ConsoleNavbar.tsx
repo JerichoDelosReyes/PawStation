@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { PawIcon, CatIcon, CloseIcon, SunIcon, MoonIcon, ChipIcon } from "./Icons";
 import InverseCorner from "./InverseCorner";
 import ThemeTogglePill from "./ThemeTogglePill";
+import CatSwitcher from "./CatSwitcher";
 import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "./ThemeProvider";
 import { dbSync } from "@/lib/database-sync";
@@ -17,6 +18,7 @@ interface ConsoleNavbarProps {
   catBreed?: string;
   stationName?: string;
   onOpenEditProfile?: () => void;
+  onOpenAddCat?: () => void;
   onOpenDiagnostics?: () => void;
 }
 
@@ -26,6 +28,7 @@ function ConsoleNavbar({
   catBreed = "Domestic Longhair",
   stationName = "PawStation Unit 1",
   onOpenEditProfile,
+  onOpenAddCat,
   onOpenDiagnostics,
 }: ConsoleNavbarProps) {
   const { user, signOut } = useAuth();
@@ -89,6 +92,11 @@ function ConsoleNavbar({
   const handleEditClick = () => {
     setProfileOpen(false);
     onOpenEditProfile?.();
+  };
+
+  const handleAddCatClick = () => {
+    setProfileOpen(false);
+    onOpenAddCat?.();
   };
 
   const handleSignOutAndReturnHome = async () => {
@@ -221,6 +229,8 @@ function ConsoleNavbar({
                   </div>
                 </div>
               </div>
+
+              <CatSwitcher onAddCat={handleAddCatClick} />
 
               {/* Edit Profile & Diagnostics Buttons */}
               <div className="flex gap-2 mb-3">
@@ -514,6 +524,8 @@ function ConsoleNavbar({
                   </div>
                 </div>
               </div>
+
+              <CatSwitcher onAddCat={handleAddCatClick} />
 
               {/* Device and Account details */}
               <div className="bg-[#FAF8F5] dark:bg-[#121620] rounded-xl p-3 border border-black/[0.04] dark:border-white/[0.06] mb-3.5 space-y-1.5 text-[11.5px]">

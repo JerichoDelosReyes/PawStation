@@ -30,7 +30,7 @@ const CAT_BREEDS = [
 ];
 
 function DashboardContent() {
-  const { user, loading, catProfile, setCatProfile } = useAuth();
+  const { user, loading, cats, catProfile, addCat, updateCat, deleteCat } = useAuth();
   const router = useRouter();
   const { stationStatus } = useStationStatus();
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -57,29 +57,65 @@ function DashboardContent() {
   const [editStation, setEditStation] = useState(displayStationName);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [editMode, setEditMode] = useState<"edit" | "add">("edit");
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const handleOpenEdit = useCallback(() => {
     setEditName(displayCatName);
     setEditBreed(displayCatBreed);
     setEditStation(displayStationName);
     setSaveSuccess(false);
+    setSaveError(null);
+    setEditMode("edit");
     setIsEditModalOpen(true);
   }, [displayCatName, displayCatBreed, displayStationName]);
+
+  const handleOpenAddCat = useCallback(() => {
+    setEditName("");
+    setEditBreed(CAT_BREEDS[0]);
+    setEditStation(displayStationName);
+    setSaveSuccess(false);
+    setSaveError(null);
+    setEditMode("add");
+    setIsEditModalOpen(true);
+  }, [displayStationName]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
+    setSaveError(null);
     try {
-      await setCatProfile({
+      const profile = {
         catName: editName.trim() || "Whiskers",
         catBreed: editBreed,
         stationName: editStation.trim() || "PawStation Unit 1",
-      });
+      };
+      // An account with no cat row yet gets one created on first save
+      const result =
+        editMode === "add" || !catProfile ? await addCat(profile) : await updateCat(catProfile.id, profile);
+      if (!result.ok) {
+        setSaveError(result.error);
+        return;
+      }
       setSaveSuccess(true);
       setTimeout(() => {
         setIsEditModalOpen(false);
         setSaveSuccess(false);
       }, 800);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteCat = async () => {
+    if (!catProfile) return;
+    if (!window.confirm(`Delete ${catProfile.catName}? Past visits are kept but become unassigned.`)) return;
+    setIsSaving(true);
+    setSaveError(null);
+    try {
+      const result = await deleteCat(catProfile.id);
+      if (result.ok) setIsEditModalOpen(false);
+      else setSaveError(result.error);
     } finally {
       setIsSaving(false);
     }
@@ -114,6 +150,7 @@ function DashboardContent() {
           catBreed={displayCatBreed}
           stationName={displayStationName}
           onOpenEditProfile={handleOpenEdit}
+          onOpenAddCat={handleOpenAddCat}
           onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
         />
 
@@ -163,7 +200,7 @@ function DashboardContent() {
                   <CatIcon className="w-4 h-4 fill-current" />
                 </div>
                 <h3 className="text-[17px] font-bold text-neutral-900 dark:text-white">
-                  Companion Profile
+                  {editMode === "add" ? "Add Cat" : "Companion Profile"}
                 </h3>
               </div>
               <button
@@ -239,6 +276,12 @@ function DashboardContent() {
                 </div>
               )}
 
+              {saveError && (
+                <p role="alert" className="text-center text-[12px] font-semibold text-rose-600 dark:text-rose-400">
+                  {saveError}
+                </p>
+              )}
+
               <div className="flex gap-2.5 pt-3">
                 <button
                   type="button"
@@ -252,9 +295,20 @@ function DashboardContent() {
                   disabled={isSaving}
                   className="flex-1 rounded-full bg-neutral-900 hover:opacity-90 dark:bg-white dark:text-neutral-900 text-white py-3 text-[13px] font-bold transition-all disabled:opacity-50"
                 >
-                  {isSaving ? "Saving..." : "Save Profile"}
+                  {isSaving ? "Saving..." : editMode === "add" ? "Add Cat" : "Save Profile"}
                 </button>
               </div>
+
+              {editMode === "edit" && cats.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleDeleteCat}
+                  disabled={isSaving}
+                  className="w-full py-1 text-[12px] font-semibold text-rose-600 dark:text-rose-400 hover:underline disabled:opacity-50 cursor-pointer"
+                >
+                  Delete this cat
+                </button>
+              )}
             </form>
           </div>
         </div>

@@ -62,7 +62,6 @@ export default function AuthModal() {
     authModalMode,
     openAuthModal,
     closeAuthModal,
-    setCatProfile,
   } = useAuth();
   const { theme } = useTheme();
   const isDark = theme === "dark";
@@ -162,14 +161,6 @@ export default function AuthModal() {
       }
 
       if (data.user) {
-        if (data.user.user_metadata?.cat_name) {
-          await setCatProfile({
-            catName: data.user.user_metadata.cat_name,
-            catBreed: data.user.user_metadata.cat_breed || "Domestic Shorthair",
-            stationName:
-              data.user.user_metadata.station_name || "PawStation Unit 1",
-          });
-        }
         closeAuthModal();
         router.push("/dashboard");
       }
@@ -236,13 +227,6 @@ export default function AuthModal() {
         setIsSubmitting(false);
         return;
       }
-
-      // Synchronize with cat_profiles table in Supabase
-      await setCatProfile({
-        catName: cleanCatName,
-        catBreed: cleanBreed,
-        stationName: cleanStationName,
-      });
 
       setShowVerificationScreen(true);
     } catch (err: unknown) {
