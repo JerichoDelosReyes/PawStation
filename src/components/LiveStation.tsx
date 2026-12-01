@@ -39,12 +39,36 @@ interface CatVisit {
   duration_seconds: number | null;
 }
 
+const VISIT_FETCH_LIMIT = 100;
+const RECENT_VISITS_SHOWN = 8;
+
+// Accepts "<enabled>|HH:MM,HH:MM" and the firmware default "HH:MM,HH:MM" (enabled)
+function parseSchedule(sched: string) {
+  const [flag, list] = sched.includes("|") ? sched.split("|") : ["1", sched];
+  const times = (list ?? "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  return { enabled: flag !== "0", times };
+}
+
+function formatClockTime(hhmm: string) {
+  const [h, m] = hhmm.split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+function createVisitId() {
+  return typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+}
+
 interface LiveStationProps {
   catName?: string;
   catBreed?: string;
   onStatusChange?: (status: StationStatus) => void;
   onOpenDiagnostics?: () => void;
   onOpenEditProfile?: () => void;
+  onOpenHistory?: () => void;
 }
 
 const isSupabaseConfigured = Boolean(
@@ -60,6 +84,7 @@ function LiveStation({
   onStatusChange,
   onOpenDiagnostics,
   onOpenEditProfile,
+  onOpenHistory,
 }: LiveStationProps) {
   const {
     telemetry,
@@ -89,7 +114,12 @@ function LiveStation({
   const [routineTimes, setRoutineTimes] = useState<string[]>(["08:00", "18:00"]);
   const [sentPayload, setSentPayload] = useState<string | null>(null);
   const hasUserEditedRoutine = useRef(false);
-  const prevCatRef = useRef<boolean>(false);
+  const activeVisitRef = useRef<{ startedAt: number; peakWeight: number } | null>(null);
+  const prevFeedRef = useRef<{ lastAuto: string; dispensing: boolean } | null>(null);
+  const loggedFeedRef = useRef<string | null>(null);
+
+  // Telemetry is only trustworthy while the station is reachable
+  const live = isStationOnline && telemetry ? telemetry : null;
 
   useEffect(() => {
     onStatusChange?.(stationStatus);
@@ -102,49 +132,70 @@ function LiveStation({
       setSentPayload(null);
     }
     if (!hasUserEditedRoutine.current || scheduleData.sched === lastSentSchedule) {
-      const parts = scheduleData.sched.split("|");
-      const isEnabled = parts[0] === "1";
-      const timesList = parts[1]
-        ? parts[1]
-            .split(",")
-            .map((t) => t.trim())
-            .filter(Boolean)
-        : [];
-      setEnabledRoutine(isEnabled);
-      setRoutineTimes(timesList.length > 0 ? timesList : ["08:00"]);
+      const { enabled, times } = parseSchedule(scheduleData.sched);
+      setEnabledRoutine(enabled);
+      setRoutineTimes(times.length > 0 ? times : ["08:00"]);
     }
   }, [scheduleData?.sched, lastSentSchedule, sentPayload]);
 
-  // Auto-record visits on feline presence transition (detected via platform scale)
+  // Auto-record a visit when the cat leaves the platform, with its real peak weight and duration
   useEffect(() => {
-    if (!telemetry) return;
-    const wasCat = prevCatRef.current;
-    const isCat = telemetry.cat;
-    prevCatRef.current = isCat;
+    const active = activeVisitRef.current;
 
-    if (!wasCat && isCat) {
-      const newVisit: CatVisit = {
-        id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-        visit_start: new Date().toISOString(),
-        peak_weight_g: telemetry.weight,
-        duration_seconds: 30,
-      };
-
-      setCatVisits((prev) => [newVisit, ...prev].slice(0, 8));
-
-      // Record to Supabase with in-memory offline fallback
-      dbSync.recordVisit({
-        id: newVisit.id,
-        userId: user?.id,
-        visitStart: newVisit.visit_start,
-        peakWeightG: newVisit.peak_weight_g,
-        durationSeconds: newVisit.duration_seconds,
-      });
-
-      // Snapshot telemetry log on presence change
-      dbSync.logTelemetrySnapshot(telemetry);
+    if (live?.cat) {
+      if (active) {
+        active.peakWeight = Math.max(active.peakWeight, live.weight);
+      } else {
+        activeVisitRef.current = { startedAt: Date.now(), peakWeight: live.weight };
+        // Snapshot telemetry log on arrival
+        dbSync.logTelemetrySnapshot(live);
+      }
+      return;
     }
-  }, [telemetry?.cat, telemetry?.weight, user?.id]);
+
+    if (!active) return;
+    activeVisitRef.current = null;
+
+    const newVisit: CatVisit = {
+      id: createVisitId(),
+      visit_start: new Date(active.startedAt).toISOString(),
+      peak_weight_g: Math.max(0, active.peakWeight),
+      // If the station dropped mid-visit, the departure time is unknown
+      duration_seconds: live ? Math.min(3600, Math.round((Date.now() - active.startedAt) / 1000)) : null,
+    };
+
+    setCatVisits((prev) => [newVisit, ...prev].slice(0, VISIT_FETCH_LIMIT));
+
+    // Record to Supabase with in-memory offline fallback
+    dbSync.recordVisit({
+      id: newVisit.id,
+      userId: user?.id,
+      visitStart: newVisit.visit_start,
+      peakWeightG: newVisit.peak_weight_g,
+      durationSeconds: newVisit.duration_seconds,
+    });
+  }, [live, user?.id]);
+
+  // Log feedings the station runs from its own schedule
+  useEffect(() => {
+    if (!live) {
+      prevFeedRef.current = null;
+      return;
+    }
+    const prev = prevFeedRef.current;
+    prevFeedRef.current = { lastAuto: live.lastAuto, dispensing: live.dispensing };
+    // The first frame only sets the baseline, so a reload does not log an old feeding again
+    if (!prev || live.lastAuto === "--") return;
+
+    // With a single daily time, lastAuto never changes, so also watch the dispenser start
+    const repeatedSlot = !prev.dispensing && live.dispensing && live.clock.startsWith(live.lastAuto);
+    if (prev.lastAuto === live.lastAuto && !repeatedSlot) return;
+
+    const feedKey = `${new Date().toDateString()} ${live.lastAuto}`;
+    if (loggedFeedRef.current === feedKey) return;
+    loggedFeedRef.current = feedKey;
+    dbSync.recordScheduledFeed();
+  }, [live]);
 
   // Periodic scale telemetry logging directly into Supabase (every 30s)
   useEffect(() => {
@@ -168,7 +219,7 @@ function LiveStation({
       .from("cat_visits")
       .select("*")
       .order("visit_start", { ascending: false })
-      .limit(8);
+      .limit(VISIT_FETCH_LIMIT);
 
     if (user?.id) {
       query = query.eq("user_id", user.id);
@@ -208,7 +259,7 @@ function LiveStation({
               duration_seconds: newRow.duration_seconds ?? null,
             },
             ...prev.filter((v) => v.id !== newRow.id),
-          ].slice(0, 8));
+          ].slice(0, VISIT_FETCH_LIMIT));
         }
       )
       .subscribe();
@@ -238,16 +289,19 @@ function LiveStation({
     }, 3500);
   };
 
+  const canRecordVisit = Boolean(live?.scaleOk);
+
   const handleLogVisit = () => {
+    if (!live?.scaleOk) return;
     setVisitLogged(true);
     setLastAction("Visit Entry Recorded");
     const manualVisit: CatVisit = {
-      id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+      id: createVisitId(),
       visit_start: new Date().toISOString(),
-      peak_weight_g: telemetry ? telemetry.weight : 4200,
-      duration_seconds: 25,
+      peak_weight_g: Math.max(0, live.weight),
+      duration_seconds: null,
     };
-    setCatVisits((prev) => [manualVisit, ...prev].slice(0, 8));
+    setCatVisits((prev) => [manualVisit, ...prev].slice(0, VISIT_FETCH_LIMIT));
 
     // Persist directly to Supabase with offline queue fallback
     dbSync.recordVisit({
@@ -286,7 +340,26 @@ function LiveStation({
     }
   };
 
-  const isWaterLow = telemetry?.waterLow ?? false;
+  const isWaterLow = live?.waterLow ?? false;
+  const isCatPresent = live?.cat ?? false;
+  const isDispensing = live?.dispensing ?? false;
+  const isPumpRunning = live ? live.pump !== "OFF" : false;
+
+  const todayKey = new Date().toDateString();
+  const todayCount = catVisits.filter((v) => new Date(v.visit_start).toDateString() === todayKey).length;
+  const todayLabel = todayCount >= VISIT_FETCH_LIMIT ? `${VISIT_FETCH_LIMIT}+` : String(todayCount);
+  const lastVisit = catVisits[0];
+  const lastCatWeight = catVisits.find((v) => v.peak_weight_g >= 500)?.peak_weight_g;
+
+  // Next feeding according to the schedule saved on the station, not unsaved form edits
+  const nextFeed = (() => {
+    if (!live?.timeOk || !scheduleData?.sched) return null;
+    const { enabled, times } = parseSchedule(scheduleData.sched);
+    if (!enabled || times.length === 0) return null;
+    const sorted = [...times].sort();
+    const now = scheduleData.clock.slice(0, 5);
+    return sorted.find((t) => t > now) ?? sorted[0];
+  })();
 
   return (
     <div className="w-full h-full flex-1 min-h-0 flex flex-col justify-between select-none overflow-hidden relative">
@@ -350,7 +423,7 @@ function LiveStation({
             {/* Ambient Presence Ring */}
             <div
               className={`absolute w-44 h-44 rounded-full blur-2xl transition-colors duration-500 pointer-events-none ${
-                telemetry?.cat
+                isCatPresent
                   ? "bg-emerald-400/25 dark:bg-emerald-500/20"
                   : "bg-amber-400/15 dark:bg-amber-500/10"
               }`}
@@ -373,22 +446,9 @@ function LiveStation({
               </span>
             </div>
 
-            {/* Real-Time Acoustic / Presence Visualizer Bars */}
-            <div className="mt-3 flex items-center gap-1.5 h-6 shrink-0">
-              {[4, 7, 12, 18, 14, 20, 10, 15, 8, 4].map((h, i) => (
-                <span
-                  key={i}
-                  style={{ height: telemetry?.cat ? `${h * 1.3}px` : "3.5px" }}
-                  className={`w-1 sm:w-1.5 rounded-full transition-all duration-300 ${
-                    telemetry?.cat ? "bg-neutral-900 dark:bg-white" : "bg-neutral-300 dark:bg-white/20"
-                  }`}
-                />
-              ))}
-            </div>
-
             {/* Live Presence Pill */}
             <div className="mt-2.5 shrink-0">
-              {telemetry?.cat ? (
+              {isCatPresent ? (
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 text-[11.5px] sm:text-[12px] font-bold">
                   <span className="relative flex h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
@@ -398,7 +458,7 @@ function LiveStation({
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.06] text-neutral-600 dark:text-neutral-400 text-[11.5px] sm:text-[12px] font-medium">
-                  <span>Platform Clear</span>
+                  <span>{live ? "Platform Clear" : "No Data"}</span>
                 </span>
               )}
             </div>
@@ -406,11 +466,30 @@ function LiveStation({
             {/* Big Scale Weight (Cat on Platform) */}
             <div className="mt-2.5 text-center shrink-0">
               <span className="text-[44px] sm:text-[54px] xl:text-[62px] font-black tracking-tight leading-none text-neutral-900 dark:text-white font-mono tabular-nums">
-                {telemetry ? `${telemetry.weight.toFixed(1)}` : "4200.0"}
+                {live ? live.weight.toFixed(1) : "--"}
                 <span className="text-[20px] sm:text-[24px] ml-1.5 font-bold">g</span>
               </span>
             </div>
           </div>
+
+          {/* ── Today at a Glance ── */}
+          <dl className="grid grid-cols-3 gap-1.5 shrink-0">
+            {[
+              { label: "Visits Today", value: todayLabel },
+              { label: "Last Visit", value: lastVisit ? formatTimeAgo(lastVisit.visit_start) : "--" },
+              { label: "Last Weight", value: lastCatWeight ? `${(lastCatWeight / 1000).toFixed(2)} kg` : "--" },
+            ].map((stat) => (
+              <div
+                key={stat.label}
+                className="px-2 py-1.5 rounded-[16px] bg-[#E3DFD4] dark:bg-[#151A24] text-center"
+              >
+                <dt className="text-[9px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                  {stat.label}
+                </dt>
+                <dd className="text-[12.5px] font-bold text-neutral-900 dark:text-white mt-0.5">{stat.value}</dd>
+              </div>
+            ))}
+          </dl>
 
           {/* ── Action Controls (Tare & Record Visit) ── */}
           <div className="flex items-center justify-center gap-3 mt-2 pt-2 border-t border-black/[0.06] dark:border-white/[0.06] shrink-0">
@@ -418,10 +497,11 @@ function LiveStation({
             <button
               type="button"
               onClick={handleLogVisit}
-              className={`h-11 sm:h-12 px-4 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer ${
+              disabled={!canRecordVisit}
+              className={`disabled:opacity-40 disabled:cursor-not-allowed h-11 sm:h-12 px-4 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer ${
                 visitLogged ? "ring-4 ring-neutral-400/40" : ""
               }`}
-              title="Record Scale Visit Log"
+              title={canRecordVisit ? "Record Scale Visit Log" : "Needs a connected scale"}
               aria-label="Record Scale Visit Log"
             >
               <PawIcon className="w-4 h-4 fill-current" />
@@ -530,11 +610,11 @@ function LiveStation({
                   <div className="flex items-center gap-1.5">
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        isWaterLow ? "bg-rose-500 animate-pulse" : "bg-emerald-600"
+                        !live ? "bg-neutral-400" : isWaterLow ? "bg-rose-500 animate-pulse" : "bg-emerald-600"
                       }`}
                     />
                     <span className="text-[14px] sm:text-[16px] font-black leading-tight tracking-tight">
-                      {isWaterLow ? "Water Low" : "Water OK"}
+                      {!live ? "No Data" : isWaterLow ? "Water Low" : "Water OK"}
                     </span>
                   </div>
                   <span className="text-[10px] font-semibold opacity-85 block mt-0.5 leading-snug">
@@ -557,11 +637,11 @@ function LiveStation({
                   <div className="flex items-center gap-1.5">
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        telemetry?.dispensing ? "bg-amber-600 animate-pulse" : "bg-emerald-600"
+                        !live ? "bg-neutral-400" : isDispensing ? "bg-amber-600 animate-pulse" : "bg-emerald-600"
                       }`}
                     />
                     <span className="text-[14px] sm:text-[16px] font-black leading-tight tracking-tight">
-                      {telemetry?.dispensing ? "Dispensing" : "Ready"}
+                      {!live ? "No Data" : isDispensing ? "Dispensing" : "Ready"}
                     </span>
                   </div>
                   <span className="text-[10px] font-semibold opacity-85 block mt-0.5 leading-snug">
@@ -577,31 +657,32 @@ function LiveStation({
                 <button
                   type="button"
                   onClick={() => handleCommand("dispense", "Dispensing Food")}
-                  disabled={!isStationOnline || telemetry?.dispensing || commandCooldown}
+                  disabled={!isStationOnline || isDispensing || commandCooldown}
                   className="py-2.5 sm:py-3 px-3 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 hover:opacity-95 text-[11.5px] sm:text-[12px] font-bold tracking-tight shadow-md flex items-center justify-center gap-1.5 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                 >
                   <KibbleIcon className="w-3.5 h-3.5 fill-current" />
-                  <span>{telemetry?.dispensing ? "Dispensing..." : "Dispense Food"}</span>
+                  <span>{isDispensing ? "Dispensing..." : "Dispense Food"}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleCommand("pump", isWaterLow ? "Fountain Test (3s - Low Level)" : "Running Fountain (3s)")}
-                  disabled={!isStationOnline || telemetry?.pump !== "OFF" || commandCooldown}
+                  disabled={!live || isPumpRunning || commandCooldown}
                   className="py-2.5 sm:py-3 px-3 rounded-full bg-[#A8C4BD] text-[#163831] dark:bg-[#2A3E39] dark:text-[#B2E0D6] hover:opacity-95 text-[11.5px] sm:text-[12px] font-bold tracking-tight shadow-md flex items-center justify-center gap-1.5 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                 >
                   <PumpIcon className="w-3.5 h-3.5" />
-                  <span>{telemetry?.pump !== "OFF" ? "Pump Running" : "Run Fountain"}</span>
+                  <span>{isPumpRunning ? "Pump Running" : "Run Fountain"}</span>
                 </button>
               </div>
 
-              {/* Bottom Shelf: Station Timing & Pump Status */}
-              <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between text-[10.5px] text-neutral-600 dark:text-neutral-400">
+              {/* Bottom Shelf: Next & Last Scheduled Feeding */}
+              <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between gap-2 text-[10.5px] text-neutral-600 dark:text-neutral-400">
                 <span className="font-semibold uppercase tracking-wider text-[9.5px]">
-                  Routine Status
+                  Next Feed
                 </span>
                 <span className="font-mono">
-                  {scheduleData?.lastAuto ? `Last feed: ${scheduleData.lastAuto}` : "Ready"}
+                  {nextFeed ? formatClockTime(nextFeed) : "--"}
+                  {live && live.lastAuto !== "--" ? ` · Last ${formatClockTime(live.lastAuto)}` : ""}
                 </span>
               </div>
             </div>
@@ -618,30 +699,19 @@ function LiveStation({
         >
           {/* Top Header & Diagnostics Action */}
           <div className="shrink-0">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 min-h-8">
               <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-500 dark:text-neutral-400">
                 Automation &amp; Records
               </span>
 
-              {onOpenDiagnostics && (
-                <button
-                  type="button"
-                  onClick={onOpenDiagnostics}
-                  className="w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-neutral-100 dark:hover:bg-white/15 text-neutral-800 dark:text-white flex items-center justify-center shadow-sm border border-black/[0.05] dark:border-white/10 transition-all active:scale-95 cursor-pointer"
-                  title="Hardware Diagnostics & Pinout"
-                  aria-label="Hardware Diagnostics & Pinout"
-                >
-                  <ChipIcon className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
 
             {/* Big Headline */}
             <div className="mt-2 mb-2">
               <h2 className="text-[26px] sm:text-[30px] xl:text-[36px] font-extrabold tracking-tight text-neutral-900 dark:text-white leading-[1.05]">
-                Your
+                Routine &amp;
                 <br />
-                Collection
+                History
               </h2>
             </div>
 
@@ -711,7 +781,7 @@ function LiveStation({
                       Automatic Feeder
                     </span>
                     <span className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                      {enabledRoutine ? "Active on station" : "Disabled"}
+                      {!live ? "Unknown, station offline" : enabledRoutine ? "Active on station" : "Disabled"}
                     </span>
                   </div>
 
@@ -724,7 +794,7 @@ function LiveStation({
                     }}
                     disabled={!isStationOnline}
                     className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-40 ${
-                      enabledRoutine ? "bg-neutral-900 dark:bg-white" : "bg-neutral-300 dark:bg-white/20"
+                      live && enabledRoutine ? "bg-neutral-900 dark:bg-white" : "bg-neutral-300 dark:bg-white/20"
                     }`}
                     role="switch"
                     aria-checked={enabledRoutine}
@@ -820,8 +890,17 @@ function LiveStation({
                   <span className="text-[10.5px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
                     Platform Visits (Scale Log)
                   </span>
-                  <span className="text-[9.5px] font-mono text-neutral-400">
-                    {catVisits.length} recorded
+                  <span className="flex items-center gap-2">
+                    <span className="text-[9.5px] font-mono text-neutral-400">{todayLabel} today</span>
+                    {onOpenHistory && (
+                      <button
+                        type="button"
+                        onClick={onOpenHistory}
+                        className="text-[10.5px] font-bold text-neutral-900 dark:text-white underline underline-offset-2 cursor-pointer"
+                      >
+                        View all
+                      </button>
+                    )}
                   </span>
                 </div>
 
@@ -843,10 +922,13 @@ function LiveStation({
                       </span>
                     </div>
                   ) : (
-                    catVisits.map((v, idx) => (
-                      <div
+                    catVisits.slice(0, RECENT_VISITS_SHOWN).map((v, idx) => (
+                      <button
+                        type="button"
+                        onClick={onOpenHistory}
+                        aria-label={`Open history, visit ${formatTimeAgo(v.visit_start)}`}
                         key={v.id || idx}
-                        className="p-2.5 rounded-[18px] bg-[#D7E5C1] dark:bg-[#202E1B] text-[#243F14] dark:text-[#CBE5A8] flex items-center justify-between shadow-sm transition-all hover:scale-[1.01]"
+                        className="w-full text-left cursor-pointer p-2.5 rounded-[18px] bg-[#D7E5C1] dark:bg-[#202E1B] text-[#243F14] dark:text-[#CBE5A8] flex items-center justify-between shadow-sm transition-all hover:scale-[1.01]"
                       >
                         <div className="flex items-center gap-2">
                           <div className="w-7 h-7 rounded-full bg-white/40 dark:bg-white/10 flex items-center justify-center font-bold">
@@ -870,7 +952,7 @@ function LiveStation({
                         <div className="w-7 h-7 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 flex items-center justify-center shadow-sm">
                           <ArrowRightIcon className="w-3 h-3" />
                         </div>
-                      </div>
+                      </button>
                     ))
                   )}
                 </div>

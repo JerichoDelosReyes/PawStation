@@ -115,12 +115,15 @@ class DatabaseSyncService {
     peakWeightG: number;
     durationSeconds?: number | null;
   }): Promise<boolean> {
+    // Reuse the local UUID as the row id so the realtime INSERT echo is de-duplicated
+    const isUuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(visit.id ?? "");
     const payload = {
+      ...(isUuid ? { id: visit.id } : {}),
       user_id: visit.userId || null,
       station_id: visit.stationId || this.currentStationId || null,
       visit_start: visit.visitStart,
       peak_weight_g: visit.peakWeightG,
-      duration_seconds: visit.durationSeconds ?? 30,
+      duration_seconds: visit.durationSeconds ?? null,
     };
 
     if (this.isOnline) {
@@ -235,6 +238,25 @@ class DatabaseSyncService {
       } catch {
         /* non-blocking audit */
       }
+    }
+  }
+
+  /**
+   * Records a feeding that the station ran from its own schedule
+   */
+  public async recordScheduledFeed(stationId?: string | null): Promise<void> {
+    const targetStationId = stationId || this.currentStationId;
+    if (!targetStationId || !this.isOnline) return;
+
+    try {
+      await supabase.from("feeding_events").insert({
+        station_id: targetStationId,
+        trigger_type: "schedule",
+        status: "success",
+        portion_count: 1,
+      });
+    } catch {
+      /* non-blocking feeding log */
     }
   }
 

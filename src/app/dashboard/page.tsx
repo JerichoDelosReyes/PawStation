@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import ConsoleNavbar from "@/components/ConsoleNavbar";
 import LiveStation from "@/components/LiveStation";
 import HardwareDiagnosticsDrawer from "@/components/HardwareDiagnosticsDrawer";
+import HistoryDrawer from "@/components/HistoryDrawer";
 import Footer from "@/components/Footer";
 import AuthModal from "@/components/AuthModal";
 import { CatIcon, CloseIcon, ChevronDownIcon, ChipIcon } from "@/components/Icons";
@@ -36,6 +37,10 @@ function DashboardContent() {
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
 
   // Security: Guard console against unauthenticated access
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const handleOpenHistory = useCallback(() => setIsHistoryOpen(true), []);
+  const handleCloseHistory = useCallback(() => setIsHistoryOpen(false), []);
+
   useEffect(() => {
     if (!loading && !user) {
       router.replace("/?auth=login");
@@ -122,6 +127,7 @@ function DashboardContent() {
             catBreed={displayCatBreed}
             onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
             onOpenEditProfile={handleOpenEdit}
+            onOpenHistory={handleOpenHistory}
           />
         </div>
       </main>
@@ -132,6 +138,13 @@ function DashboardContent() {
       <HardwareDiagnosticsDrawer
         isOpen={isDiagnosticsOpen}
         onClose={() => setIsDiagnosticsOpen(false)}
+      />
+
+      <HistoryDrawer
+        isOpen={isHistoryOpen}
+        onClose={handleCloseHistory}
+        userId={user.id}
+        catName={displayCatName}
       />
 
       {/* ─────────────────────────────────────────────────────────────
