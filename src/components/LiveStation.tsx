@@ -457,7 +457,11 @@ function LiveStation({
                 <PawIcon className="w-2.5 h-2.5 fill-current" />
               </div>
               <span className="text-[11px] font-bold tracking-tight">
-                {isStationOnline ? "PawStation Online" : "Station Offline"}
+                {stationStatus === "online"
+                  ? "PawStation Online"
+                  : stationStatus === "connecting"
+                  ? "Connecting..."
+                  : "Station Offline"}
               </span>
             </div>
 

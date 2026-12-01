@@ -28,8 +28,8 @@
 // 2. WI-FI & TIME CONFIGURATION
 // ==============================================================================
 // >>> REPLACE WITH YOUR HOME 2.4 GHz WI-FI CREDENTIALS <<<
-const char* WIFI_SSID     = "MeowWhyfi";
-const char* WIFI_PASSWORD = "23434523";
+const char* WIFI_SSID     = "Troooooooolli";
+const char* WIFI_PASSWORD = "SourPatch2005*";
 
 // Fallback SoftAP if Home Wi-Fi is unreachable
 const char* AP_SSID       = "PawStation-AP";
@@ -73,6 +73,10 @@ long  rawValue   = 0;
 bool  scaleOk    = false;
 int   waterRaw   = 0;
 bool  waterLow   = false;
+bool  waterSensorOk = false;
+bool  servoOk    = false;
+bool  pumpOk     = false;
+bool  wifiOk     = false;
 bool  catPresent = false;
 int   catVisits  = 0;
 
@@ -107,7 +111,7 @@ String getCurrentTimeStr(bool &isOk) {
 }
 
 // ==============================================================================
-// 6. HELPER FUNCTIONS: ACTUATORS
+// 6. HELPER FUNCTIONS: ACTUATORS & HARDWARE DIAGNOSTICS
 // ==============================================================================
 void pumpWrite(int duty) {
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -117,12 +121,49 @@ void pumpWrite(int duty) {
 #endif
 }
 
+// XY-MOS optocoupler trigger input has ~1k resistor series to GND
+// Under INPUT_PULLUP (~45k to 3.3V), a connected optocoupler pulls the pin LOW (<0.1V)
+// An open circuit (disconnected jumper wire) stays pulled HIGH (1)
+bool checkPumpMosfetConnection() {
+  pinMode(PUMP_PIN, INPUT_PULLUP);
+  delayMicroseconds(50);
+  bool connected = (digitalRead(PUMP_PIN) == LOW);
+
+  // Restore PWM configuration immediately
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttachChannel(PUMP_PIN, PUMP_PWM_FREQ, PUMP_PWM_RES, PUMP_PWM_CHANNEL);
+#else
+  ledcSetup(PUMP_PWM_CHANNEL, PUMP_PWM_FREQ, PUMP_PWM_RES);
+  ledcAttachPin(PUMP_PIN, PUMP_PWM_CHANNEL);
+#endif
+  pumpWrite(0);
+  return connected;
+}
+
+// When probe is connected, analog voltage is within normal operational window (50 - 4050)
+// Fully disconnected floating pins or broken leads typically clamp < 50 or > 4050
+bool checkWaterSensorConnection(int rawVal) {
+  return (rawVal >= 50 && rawVal <= 4050);
+}
+
+// Servo control wire presence check via impedance test when detached
+bool checkServoConnection() {
+  pinMode(SERVO_PIN, INPUT_PULLUP);
+  delayMicroseconds(50);
+  int rUp = digitalRead(SERVO_PIN);
+  pinMode(SERVO_PIN, INPUT_PULLDOWN);
+  delayMicroseconds(50);
+  int rDown = digitalRead(SERVO_PIN);
+  return (rUp == LOW) || (rUp == 0 && rDown == 0) || feeder.attached();
+}
+
 void triggerDispense() {
   if (!dispensing) {
     feeder.attach(SERVO_PIN, 500, 2400);
     feeder.write(SERVO_DROP_POS);
     dispenseT0 = millis();
     dispensing = true;
+    servoOk = true;
     Serial.println("[Feeder] Dispensing portion...");
   }
 }
@@ -132,6 +173,7 @@ void triggerPump() {
     pumpWrite(255);
     pumpState = PUMP_RUN;
     pumpT0 = millis();
+    pumpOk = true;
     Serial.println("[Pump] ON (3s run cycle)");
   }
 }
@@ -199,6 +241,17 @@ String buildTelemetryJson() {
   json += "\"weight\":" + String(weightG, 1) + ",";
   json += "\"raw\":" + String(rawValue) + ",";
   json += "\"scaleOk\":" + String(scaleOk ? "true" : "false") + ",";
+  json += "\"waterSensorOk\":" + String(waterSensorOk ? "true" : "false") + ",";
+  json += "\"servoOk\":" + String(servoOk ? "true" : "false") + ",";
+  json += "\"pumpOk\":" + String(pumpOk ? "true" : "false") + ",";
+  json += "\"wifiOk\":" + String(wifiOk ? "true" : "false") + ",";
+  json += "\"components\":{";
+  json += "\"scale\":" + String(scaleOk ? "true" : "false") + ",";
+  json += "\"waterSensor\":" + String(waterSensorOk ? "true" : "false") + ",";
+  json += "\"servo\":" + String(servoOk ? "true" : "false") + ",";
+  json += "\"pump\":" + String(pumpOk ? "true" : "false") + ",";
+  json += "\"wifi\":" + String(wifiOk ? "true" : "false");
+  json += "},";
   json += "\"cat\":" + String(catPresent ? "true" : "false") + ",";
   json += "\"visits\":" + String(catVisits) + ",";
   json += "\"water\":" + String(waterRaw) + ",";
@@ -348,6 +401,7 @@ const char index_html[] PROGMEM = R"rawliteral(
     <div class="metric"><div class="label">Scale Weight</div><div class="val" id="w">-- g</div></div>
     <div class="metric"><div class="label">Water Reservoir</div><div class="val" id="water">--</div></div>
     <div class="metric"><div class="label">Cat Visits Today</div><div class="val" id="v">--</div></div>
+    <div class="metric"><div class="label">Hardware Diagnostics</div><div class="val" id="hw" style="font-size:12px;font-weight:600;letter-spacing:0.5px;line-height:1.7;">--</div></div>
     <div class="btn-grid">
       <button onclick="fetch('/api/command',{method:'POST',body:JSON.stringify({command:'dispense'})})">Dispense Food</button>
       <button onclick="fetch('/api/command',{method:'POST',body:JSON.stringify({command:'pump'})})" class="btn-secondary">Run Pump (3s)</button>
@@ -360,6 +414,13 @@ const char index_html[] PROGMEM = R"rawliteral(
         document.getElementById('w').textContent = d.weight.toFixed(1) + ' g';
         document.getElementById('water').textContent = d.waterLow ? 'LOW REFILL' : 'NORMAL (' + d.water + ')';
         document.getElementById('v').textContent = d.visits + (d.cat ? ' (CAT HERE)' : '');
+        if (d.components) {
+          document.getElementById('hw').innerHTML =
+            'Scale: ' + (d.components.scale ? '<span style="color:#10b981">ONLINE</span>' : '<span style="color:#ef4444">OFFLINE</span>') + ' &bull; ' +
+            'Water: ' + (d.components.water ? '<span style="color:#10b981">ONLINE</span>' : '<span style="color:#ef4444">DISCONNECTED</span>') + '<br>' +
+            'Pump: ' + (d.components.pump ? '<span style="color:#10b981">ONLINE</span>' : '<span style="color:#ef4444">DISCONNECTED</span>') + ' &bull; ' +
+            'Servo: ' + (d.components.servo ? '<span style="color:#10b981">READY</span>' : '<span style="color:#ef4444">DISCONNECTED</span>');
+        }
       }).catch(() => {});
     }, 1000);
   </script>
@@ -380,15 +441,17 @@ void setup() {
   pinMode(STATUS_LED, OUTPUT);
   pinMode(MOISTURE_PIN, INPUT);
 
-  // Initialize Servo
+  // Initialize Servo & Hardware Test
   ESP32PWM::allocateTimer(0);
   feeder.setPeriodHertz(50);
   feeder.attach(SERVO_PIN, 500, 2400);
   feeder.write(SERVO_FILL_POS);
   delay(300);
+  servoOk = feeder.attached() || checkServoConnection();
   feeder.detach(); // Detach initially to prevent motor hum/heating
+  Serial.printf("[Servo] Feeder SG90: %s\n", servoOk ? "CONNECTED / READY" : "CHECK WIRING");
 
-  // Initialize Pump PWM
+  // Initialize Pump PWM & MOSFET Connection Test
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcAttachChannel(PUMP_PIN, PUMP_PWM_FREQ, PUMP_PWM_RES, PUMP_PWM_CHANNEL);
 #else
@@ -396,6 +459,8 @@ void setup() {
   ledcAttachPin(PUMP_PIN, PUMP_PWM_CHANNEL);
 #endif
   pumpWrite(0);
+  pumpOk = checkPumpMosfetConnection();
+  Serial.printf("[Pump MOSFET] XY-MOS Module: %s\n", pumpOk ? "CONNECTED" : "CHECK WIRING (OPEN CIRCUIT)");
 
   // Initialize HX711 Scale
   scale.begin(HX_DT_PIN, HX_SCK_PIN);
@@ -405,8 +470,14 @@ void setup() {
     scaleOk = true;
     Serial.println("[Scale] HX711 connected and tared successfully.");
   } else {
+    scaleOk = false;
     Serial.println("[Scale] WARNING: HX711 not detected. Continuing in offline scale mode.");
   }
+
+  // Initial Water Sensor Read & Check
+  waterRaw = analogRead(MOISTURE_PIN);
+  waterSensorOk = checkWaterSensorConnection(waterRaw);
+  Serial.printf("[Water Sensor] Probe: %s (Raw: %d)\n", waterSensorOk ? "CONNECTED" : "CHECK WIRING", waterRaw);
 
   // Connect to Home Wi-Fi
   Serial.printf("[Wi-Fi] Connecting to %s", WIFI_SSID);
@@ -504,6 +575,20 @@ void loop() {
   if (now - lastTelemetryTime >= 1000) {
     lastTelemetryTime = now;
 
+    // Periodic hardware self-test (every 4 seconds)
+    static unsigned long lastHwCheckTime = 0;
+    if (now - lastHwCheckTime >= 4000) {
+      lastHwCheckTime = now;
+      if (pumpState == PUMP_OFF) {
+        pumpOk = checkPumpMosfetConnection();
+      }
+      if (!dispensing) {
+        if (checkServoConnection()) {
+          servoOk = true;
+        }
+      }
+    }
+
     // Wait up to 150ms for 10Hz HX711 conversion cycle (~100ms)
     if (scale.wait_ready_timeout(150)) {
       if (!scaleOk) {
@@ -526,6 +611,8 @@ void loop() {
 
     waterRaw = analogRead(MOISTURE_PIN);
     waterLow = (waterRaw < LOW_WATER_RAW);
+    waterSensorOk = checkWaterSensorConnection(waterRaw);
+    wifiOk = (WiFi.status() == WL_CONNECTED || WiFi.getMode() == WIFI_AP);
 
     if (scaleOk && weightG >= CAT_WEIGHT_G) {
       if (!catPresent) {

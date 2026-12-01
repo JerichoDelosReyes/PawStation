@@ -11,10 +11,23 @@ import React, {
   type ReactNode,
 } from "react";
 
+export interface HardwareComponentsStatus {
+  scale: boolean;
+  water: boolean;
+  servo: boolean;
+  pump: boolean;
+  wifi: boolean;
+}
+
 export interface TelemetryData {
   weight: number;
   raw?: number;
   scaleOk: boolean;
+  waterSensorOk?: boolean;
+  servoOk?: boolean;
+  pumpOk?: boolean;
+  wifiOk?: boolean;
+  components?: HardwareComponentsStatus;
   cat: boolean;
   visits: number;
   water: number;
@@ -249,16 +262,21 @@ export function StationProvider({ children }: { children: ReactNode }) {
       setIsStationOnline(false);
       setStationError("ESP32 host unconfigured");
       setStatusMessage("ESP32 host unconfigured");
+      setTelemetry(null);
       return;
     }
 
+    // Immediately reset online state and clear telemetry when target host is changed or initialized
+    setIsStationOnline(false);
     setStationStatus("connecting");
     setStatusMessage("connecting");
     setStationError(null);
+    setTelemetry(null);
 
     let isMounted = true;
+    let consecutiveFailures = 0;
 
-    const resetWatchdog = () => {
+    const resetWatchdog = (timeoutMs = 6000) => {
       if (watchdogTimerRef.current) {
         clearTimeout(watchdogTimerRef.current);
       }
@@ -267,14 +285,28 @@ export function StationProvider({ children }: { children: ReactNode }) {
         setIsStationOnline(false);
         setStationStatus("offline");
         setStatusMessage("station offline");
-        setStationError("ESP32 telemetry timeout (>6s)");
-      }, 6000);
+        setStationError(`ESP32 unreachable at ${esp32Host}`);
+      }, timeoutMs);
     };
+
+    // Start initial watchdog timer: if ESP32 cannot be reached within 4.5s, mark offline
+    resetWatchdog(4500);
 
     const handleTelemetryFrame = (rawText: string) => {
       try {
         const data = JSON.parse(rawText);
         if (data && typeof data === "object") {
+          // Guard: if frame contains an error or explicit isOnline: false, reject it
+          if (data.error || data.isOnline === false) {
+            setIsStationOnline(false);
+            setStationStatus("offline");
+            setStatusMessage(data.error || "station offline");
+            setStationError(data.error || `ESP32 unreachable at ${esp32Host}`);
+            return;
+          }
+
+          consecutiveFailures = 0;
+
           let weightVal = typeof data.weight === "number" ? data.weight : 0;
           // When scale polarity is reversed (e.g. load cell beam inverted or negative delta),
           // rectify negative readings so downward pressure displays as positive grams
@@ -287,10 +319,27 @@ export function StationProvider({ children }: { children: ReactNode }) {
 
           const isCat = Boolean(data.cat) || (Math.abs(weightVal) >= 500);
 
+          const scaleConnected = data.scaleOk !== undefined ? Boolean(data.scaleOk) : (data.components?.scale ?? true);
+          const waterConnected = data.waterSensorOk !== undefined ? Boolean(data.waterSensorOk) : (data.components?.water ?? (data.water !== undefined && data.water > 0));
+          const servoConnected = data.servoOk !== undefined ? Boolean(data.servoOk) : (data.components?.servo ?? true);
+          const pumpConnected = data.pumpOk !== undefined ? Boolean(data.pumpOk) : (data.components?.pump ?? true);
+          const wifiConnected = data.wifiOk !== undefined ? Boolean(data.wifiOk) : (data.components?.wifi ?? true);
+
           const telemetryData: TelemetryData = {
             weight: weightVal,
             raw: typeof data.raw === "number" ? data.raw : (typeof data.rawValue === "number" ? data.rawValue : undefined),
-            scaleOk: data.scaleOk !== undefined ? Boolean(data.scaleOk) : true,
+            scaleOk: scaleConnected,
+            waterSensorOk: waterConnected,
+            servoOk: servoConnected,
+            pumpOk: pumpConnected,
+            wifiOk: wifiConnected,
+            components: {
+              scale: scaleConnected,
+              water: waterConnected,
+              servo: servoConnected,
+              pump: pumpConnected,
+              wifi: wifiConnected,
+            },
             cat: isCat,
             visits: typeof data.visits === "number" ? data.visits : 0,
             water: typeof data.water === "number" ? data.water : 0,
@@ -327,7 +376,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
           setStationStatus("online");
           setStatusMessage("online");
           setStationError(null);
-          resetWatchdog();
+          resetWatchdog(6000);
         }
       } catch {
         // Ignore malformed JSON frames safely
@@ -350,11 +399,12 @@ export function StationProvider({ children }: { children: ReactNode }) {
 
         ws.onopen = () => {
           if (!isMounted) return;
+          consecutiveFailures = 0;
           setIsStationOnline(true);
           setStationStatus("online");
           setStatusMessage("online");
           setStationError(null);
-          resetWatchdog();
+          resetWatchdog(6000);
         };
 
         ws.onmessage = (event) => {
@@ -371,7 +421,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
 
         ws.onclose = () => {
           if (!isMounted) return;
-          // Do not immediately force offline if telemetry is being received via HTTP proxy
+          // If WS closes and we have no HTTP telemetry, don't leave connection state hanging as online
           if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = setTimeout(connectWs, 3000);
         };
@@ -391,6 +441,8 @@ export function StationProvider({ children }: { children: ReactNode }) {
       const isHttps = typeof window !== "undefined" && window.location.protocol === "https:";
       const isPrivate = isPrivateHost(esp32Host);
 
+      let frameReceived = false;
+
       // 1. Try Next.js server proxy first (for localhost where dev server is on the same local network)
       // On remote cloud deployments over HTTPS, server runtimes cannot reach private LAN IPs.
       if (!isHttps || !isPrivate) {
@@ -405,6 +457,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
           if (res.ok) {
             const text = await res.text();
             handleTelemetryFrame(text);
+            frameReceived = true;
             return;
           }
         } catch {
@@ -413,19 +466,32 @@ export function StationProvider({ children }: { children: ReactNode }) {
       }
 
       // 2. Direct fetch fallback from browser to local ESP32 IP
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 1800);
-        const res = await fetch(buildHttpUrl(esp32Host, "/api/telemetry"), {
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-        if (res.ok) {
-          const text = await res.text();
-          handleTelemetryFrame(text);
+      if (!frameReceived) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 1800);
+          const res = await fetch(buildHttpUrl(esp32Host, "/api/telemetry"), {
+            signal: controller.signal,
+          });
+          clearTimeout(timeoutId);
+          if (res.ok) {
+            const text = await res.text();
+            handleTelemetryFrame(text);
+            frameReceived = true;
+          }
+        } catch {
+          // Direct fetch failed
         }
-      } catch {
-        // HTTP poll error handled by existing error/timeout state
+      }
+
+      if (!frameReceived && (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN)) {
+        consecutiveFailures++;
+        if (consecutiveFailures >= 3 && isMounted) {
+          setIsStationOnline(false);
+          setStationStatus("offline");
+          setStatusMessage("station offline");
+          setStationError(`ESP32 unreachable at ${esp32Host}`);
+        }
       }
     };
 

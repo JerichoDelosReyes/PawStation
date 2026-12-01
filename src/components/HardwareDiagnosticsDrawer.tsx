@@ -24,6 +24,7 @@ interface HardwareDiagnosticsDrawerProps {
 
 const hardwareSpecs = [
   {
+    id: "controller",
     icon: SignalIcon,
     label: "Main Controller",
     detail: "ESP32 DevKit, dual-core, 3.3V logic",
@@ -32,6 +33,7 @@ const hardwareSpecs = [
     accent: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10",
   },
   {
+    id: "scale",
     icon: ScaleIcon,
     label: "24-Bit Load Cell Amplifier",
     detail: "10 kg aluminum bar load cell with ADC",
@@ -40,6 +42,7 @@ const hardwareSpecs = [
     accent: "text-amber-600 dark:text-amber-400 bg-amber-500/10",
   },
   {
+    id: "servo",
     icon: KibbleIcon,
     label: "Feeder Servo",
     detail: "SG90 micro servo, auto-detach after each dispense",
@@ -48,6 +51,7 @@ const hardwareSpecs = [
     accent: "text-amber-600 dark:text-amber-400 bg-amber-500/10",
   },
   {
+    id: "pump",
     icon: PumpIcon,
     label: "Fluidics Actuator",
     detail: "XY-MOS dual MOSFET module, soft-stop PWM ramp-down",
@@ -56,6 +60,7 @@ const hardwareSpecs = [
     accent: "text-sky-600 dark:text-sky-400 bg-sky-500/10",
   },
   {
+    id: "water",
     icon: WaterDropIcon,
     label: "Water Level Sensor",
     detail: "LM393 analog resistance probe, reservoir monitor",
@@ -64,6 +69,7 @@ const hardwareSpecs = [
     accent: "text-cyan-600 dark:text-cyan-400 bg-cyan-500/10",
   },
   {
+    id: "power",
     icon: ShieldIcon,
     label: "Separate Power Supply",
     detail: "External 5V supply for servo & pump, common ground",
@@ -72,6 +78,7 @@ const hardwareSpecs = [
     accent: "text-indigo-600 dark:text-indigo-400 bg-indigo-500/10",
   },
   {
+    id: "wifi",
     icon: SignalIcon,
     label: "Direct Wi-Fi Controller",
     detail: "ESP32 Local Network (WebSocket / HTTP REST)",
@@ -80,6 +87,124 @@ const hardwareSpecs = [
     accent: "text-purple-600 dark:text-purple-400 bg-purple-500/10",
   },
 ];
+
+function getComponentLiveStatus(
+  id: string,
+  isStationOnline: boolean,
+  telemetry: any
+) {
+  if (!isStationOnline || !telemetry) {
+    return {
+      connected: false,
+      text: "OFFLINE",
+      badgeClass: "bg-neutral-500/10 text-neutral-500 dark:text-neutral-400 border border-neutral-500/20",
+      dotClass: "bg-neutral-400",
+    };
+  }
+
+  switch (id) {
+    case "controller":
+      return {
+        connected: true,
+        text: "ACTIVE",
+        badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
+        dotClass: "bg-emerald-500 animate-pulse",
+      };
+
+    case "scale":
+      return telemetry.scaleOk
+        ? {
+            connected: true,
+            text: "CONNECTED",
+            badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
+            dotClass: "bg-emerald-500 animate-pulse",
+          }
+        : {
+            connected: false,
+            text: "NO SIGNAL",
+            badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20",
+            dotClass: "bg-rose-500",
+          };
+
+    case "servo":
+      return telemetry.servoOk !== false
+        ? {
+            connected: true,
+            text: telemetry.dispensing ? "DISPENSING" : "CONNECTED",
+            badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
+            dotClass: "bg-emerald-500",
+          }
+        : {
+            connected: false,
+            text: "DISCONNECTED",
+            badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20",
+            dotClass: "bg-rose-500",
+          };
+
+    case "pump":
+      return telemetry.pumpOk !== false
+        ? {
+            connected: true,
+            text: telemetry.pump !== "OFF" ? telemetry.pump : "CONNECTED",
+            badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
+            dotClass: "bg-emerald-500",
+          }
+        : {
+            connected: false,
+            text: "DISCONNECTED",
+            badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20",
+            dotClass: "bg-rose-500",
+          };
+
+    case "water":
+      return telemetry.waterSensorOk !== false
+        ? {
+            connected: true,
+            text: telemetry.waterLow ? "REFILL LOW" : "CONNECTED",
+            badgeClass: telemetry.waterLow
+              ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+              : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
+            dotClass: telemetry.waterLow ? "bg-amber-500" : "bg-emerald-500",
+          }
+        : {
+            connected: false,
+            text: "DISCONNECTED",
+            badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20",
+            dotClass: "bg-rose-500",
+          };
+
+    case "power":
+      return {
+        connected: isStationOnline,
+        text: "5V ACTIVE",
+        badgeClass: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20",
+        dotClass: "bg-indigo-500",
+      };
+
+    case "wifi":
+      return telemetry.wifiOk !== false
+        ? {
+            connected: true,
+            text: "CONNECTED",
+            badgeClass: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20",
+            dotClass: "bg-purple-500 animate-pulse",
+          }
+        : {
+            connected: false,
+            text: "OFFLINE",
+            badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20",
+            dotClass: "bg-rose-500",
+          };
+
+    default:
+      return {
+        connected: false,
+        text: "--",
+        badgeClass: "text-neutral-400",
+        dotClass: "bg-neutral-400",
+      };
+  }
+}
 
 export default function HardwareDiagnosticsDrawer({
   isOpen,
@@ -144,6 +269,7 @@ export default function HardwareDiagnosticsDrawer({
     }
     setHostError(null);
     setIsSavingHost(true);
+    setSaveSuccessMsg("Saving host...");
 
     try {
       // 1. Immediately apply to active station connection and localStorage
@@ -157,28 +283,55 @@ export default function HardwareDiagnosticsDrawer({
       });
 
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) {
-        setHostSaved(true);
-        setSaveSuccessMsg("Host Updated & Connected");
-        setTimeout(() => {
-          setHostSaved(false);
-          setSaveSuccessMsg(null);
-        }, 3000);
-      } else {
-        setHostSaved(true);
-        setSaveSuccessMsg("Connected");
-        setTimeout(() => {
-          setHostSaved(false);
-          setSaveSuccessMsg(null);
-        }, 3000);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || "Failed to persist host configuration");
       }
-    } catch {
-      setHostSaved(true);
-      setSaveSuccessMsg("Connected (client)");
+
+      // 3. Actively probe the ESP32 at the newly entered address to verify connectivity
+      setSaveSuccessMsg("Host saved. Verifying connection to " + trimmed + "...");
+
+      const controller = new AbortController();
+      const probeTimeout = setTimeout(() => controller.abort(), 2500);
+
+      try {
+        const probeRes = await fetch(
+          `/api/station/telemetry?host=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal }
+        );
+        clearTimeout(probeTimeout);
+
+        if (probeRes.ok) {
+          const probeData = await probeRes.json().catch(() => null);
+          if (probeData && !probeData.error && probeData.isOnline !== false) {
+            setHostSaved(true);
+            setSaveSuccessMsg(`Connected to ESP32 (${trimmed})`);
+            setHostError(null);
+          } else {
+            setHostSaved(false);
+            setSaveSuccessMsg(null);
+            setHostError(`Host saved, but ESP32 at ${trimmed} returned no telemetry`);
+          }
+        } else {
+          setHostSaved(false);
+          setSaveSuccessMsg(null);
+          setHostError(`Host saved, but cannot reach ESP32 at ${trimmed} (Offline)`);
+        }
+      } catch {
+        clearTimeout(probeTimeout);
+        setHostSaved(false);
+        setSaveSuccessMsg(null);
+        setHostError(`Host saved, but cannot reach ESP32 at ${trimmed} (Offline)`);
+      }
+
       setTimeout(() => {
         setHostSaved(false);
         setSaveSuccessMsg(null);
-      }, 3000);
+      }, 4000);
+    } catch (err: unknown) {
+      setHostSaved(false);
+      setSaveSuccessMsg(null);
+      const msg = err instanceof Error ? err.message : "Failed to update host";
+      setHostError(msg);
     } finally {
       setIsSavingHost(false);
     }
@@ -262,17 +415,29 @@ export default function HardwareDiagnosticsDrawer({
                   <div className="flex items-center gap-2">
                     <span
                       className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                        isStationOnline
+                        stationStatus === "online"
                           ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20"
+                          : stationStatus === "connecting"
+                          ? "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20"
                           : "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20"
                       }`}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          isStationOnline ? "bg-emerald-500" : "bg-rose-500"
+                          stationStatus === "online"
+                            ? "bg-emerald-500"
+                            : stationStatus === "connecting"
+                            ? "bg-amber-500 animate-pulse"
+                            : "bg-rose-500"
                         }`}
                       />
-                      <span>{isStationOnline ? "Online" : "Offline"}</span>
+                      <span>
+                        {stationStatus === "online"
+                          ? "Online"
+                          : stationStatus === "connecting"
+                          ? "Connecting..."
+                          : "Offline"}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -291,7 +456,7 @@ export default function HardwareDiagnosticsDrawer({
                         setHostInput(e.target.value);
                         if (hostError) setHostError(null);
                       }}
-                      placeholder="e.g. 192.168.0.118 or pawstation.local"
+                      placeholder="e.g. 192.168.1.118 or pawstation.local"
                       className="flex-1 px-3.5 py-2 rounded-full border border-black/10 dark:border-white/10 bg-[#FBF9F5] dark:bg-[#121620] text-[13px] font-mono focus:outline-none focus:ring-2 focus:ring-neutral-900 dark:focus:ring-white transition-all disabled:opacity-60"
                     />
                     <button
@@ -323,6 +488,39 @@ export default function HardwareDiagnosticsDrawer({
                     </p>
                   )}
                 </form>
+
+                {/* Connection Status Helper Notice */}
+                {stationStatus === "offline" && (
+                  <div className="mt-3 p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-neutral-800 dark:text-neutral-200 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-rose-700 dark:text-rose-400 font-bold text-[12px]">
+                      <span>ESP32 Unreachable</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+                      Cannot connect to ESP32 at <code className="font-mono font-semibold px-1 py-0.5 rounded bg-black/5 dark:bg-white/10">{esp32Host}</code>.
+                    </p>
+                    <ul className="list-disc list-inside space-y-1 text-[10.5px] text-neutral-600 dark:text-neutral-400 pl-1">
+                      <li>Check the IP printed in your Arduino Serial Monitor (e.g. <code className="font-mono">192.168.1.118</code> or <code className="font-mono">pawstation.local</code>).</li>
+                      <li>Ensure your computer or phone is connected to the same Wi-Fi network.</li>
+                    </ul>
+                  </div>
+                )}
+
+                {stationStatus === "online" && (
+                  <div className="mt-3 p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-neutral-800 dark:text-neutral-200 space-y-1">
+                    <div className="flex items-center justify-between text-[12px]">
+                      <span className="flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-400">
+                        <SignalIcon className="w-4 h-4" />
+                        <span>Direct Wi-Fi Connected</span>
+                      </span>
+                      <span className="text-[10.5px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded-full">
+                        Port 81 (WS) &middot; Port 80 (REST)
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+                      Receiving real-time biometrics &amp; telemetry from <code className="font-mono font-semibold">{esp32Host}</code>.
+                    </p>
+                  </div>
+                )}
 
                 {showHttpsNotice && (
                   <div className="mt-3 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-neutral-800 dark:text-neutral-200 space-y-2">
@@ -358,10 +556,15 @@ export default function HardwareDiagnosticsDrawer({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 rounded-2xl bg-[#FBF9F5] dark:bg-[#121620] border border-black/[0.04] dark:border-white/[0.06]">
-                    <span className="text-[10.5px] uppercase font-mono tracking-wider text-neutral-400 block">
-                      Wi-Fi RSSI
-                    </span>
-                    <span className={`text-[13px] font-bold font-mono mt-0.5 block ${rssi.color}`}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] uppercase font-mono tracking-wider text-neutral-400 block">
+                        Wi-Fi RSSI
+                      </span>
+                      <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full bg-purple-500/10 text-purple-600 dark:text-purple-400">
+                        {isStationOnline ? "Direct Link" : "Offline"}
+                      </span>
+                    </div>
+                    <span className={`text-[13px] font-bold font-mono mt-1 block ${rssi.color}`}>
                       {rssi.text}
                     </span>
                   </div>
@@ -392,6 +595,58 @@ export default function HardwareDiagnosticsDrawer({
                           ADC: {telemetry.raw}
                         </span>
                       )}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-[#FBF9F5] dark:bg-[#121620] border border-black/[0.04] dark:border-white/[0.06]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] uppercase font-mono tracking-wider text-neutral-400 block">
+                        Water Sensor
+                      </span>
+                      <span
+                        className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full ${
+                          telemetry
+                            ? telemetry.waterSensorOk !== false
+                              ? telemetry.waterLow
+                                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                                : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                              : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                            : "text-neutral-400"
+                        }`}
+                      >
+                        {telemetry ? (telemetry.waterSensorOk !== false ? (telemetry.waterLow ? "Refill Low" : "Normal") : "Open Circuit") : "--"}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between gap-1">
+                      <span className="text-[13px] font-bold font-mono text-neutral-900 dark:text-white block">
+                        {telemetry ? `ADC: ${telemetry.water}` : "--"}
+                      </span>
+                      <span className="text-[10px] font-mono text-neutral-400 dark:text-neutral-500">
+                        {telemetry?.waterLow ? "Refill" : "Full"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-[#FBF9F5] dark:bg-[#121620] border border-black/[0.04] dark:border-white/[0.06]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] uppercase font-mono tracking-wider text-neutral-400 block">
+                        Actuator Gateways
+                      </span>
+                      <span
+                        className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full ${
+                          telemetry
+                            ? (telemetry.pumpOk !== false && telemetry.servoOk !== false)
+                              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                              : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                            : "text-neutral-400"
+                        }`}
+                      >
+                        {telemetry ? ((telemetry.pumpOk !== false && telemetry.servoOk !== false) ? "Ready" : "Check") : "--"}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between gap-1 text-[11px] font-mono text-neutral-900 dark:text-white font-bold">
+                      <span>Pump: {telemetry ? (telemetry.pumpOk !== false ? "OK" : "NO MOS") : "--"}</span>
+                      <span>Servo: {telemetry ? (telemetry.servoOk !== false ? "OK" : "NO SG90") : "--"}</span>
                     </div>
                   </div>
                 </div>
@@ -434,35 +689,49 @@ export default function HardwareDiagnosticsDrawer({
                 </div>
 
                 <div className="space-y-2">
-                  {hardwareSpecs.map((spec) => (
-                    <div
-                      key={spec.label}
-                      className="p-3 rounded-2xl bg-[#FBF9F5] dark:bg-[#121620] border border-black/[0.04] dark:border-white/[0.06]"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <div className={`w-6 h-6 rounded-lg flex items-center justify-center ${spec.accent}`}>
-                            <spec.icon className="w-3.5 h-3.5" />
+                  {hardwareSpecs.map((spec) => {
+                    const status = getComponentLiveStatus(spec.id, isStationOnline, telemetry);
+                    return (
+                      <div
+                        key={spec.label}
+                        className="p-3 rounded-2xl bg-[#FBF9F5] dark:bg-[#121620] border border-black/[0.04] dark:border-white/[0.06]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <div className={`w-6 h-6 rounded-lg flex items-center justify-center ${spec.accent}`}>
+                              <spec.icon className="w-3.5 h-3.5" />
+                            </div>
+                            <div>
+                              <span className="text-[12px] font-bold text-neutral-900 dark:text-white block">
+                                {spec.label}
+                              </span>
+                              <span className="text-[10.5px] text-neutral-500 dark:text-neutral-400 block leading-tight">
+                                {spec.detail}
+                              </span>
+                            </div>
                           </div>
-                          <div>
-                            <span className="text-[12px] font-bold text-neutral-900 dark:text-white block">
-                              {spec.label}
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-neutral-200/70 dark:bg-white/10 text-neutral-800 dark:text-neutral-200">
+                              {spec.pin}
                             </span>
-                            <span className="text-[10.5px] text-neutral-500 dark:text-neutral-400 block leading-tight">
-                              {spec.detail}
+                            <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5 ${status.badgeClass}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.dotClass}`} />
+                              <span>{status.text}</span>
                             </span>
                           </div>
                         </div>
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-neutral-200/70 dark:bg-white/10 text-neutral-800 dark:text-neutral-200 shrink-0">
-                          {spec.pin}
-                        </span>
+                        <div className="mt-2 pt-1.5 border-t border-black/[0.03] dark:border-white/[0.04] flex items-center justify-between text-[9.5px] font-mono text-neutral-500 dark:text-neutral-400">
+                          <div className="flex items-center gap-1.5 truncate">
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.connected ? "bg-emerald-500" : "bg-neutral-400"}`} />
+                            <span className="truncate">{spec.pinRole}</span>
+                          </div>
+                          <span className={`font-semibold shrink-0 ${status.connected ? "text-emerald-600 dark:text-emerald-400" : "text-neutral-400"}`}>
+                            {status.connected ? "Verified" : "Unverified"}
+                          </span>
+                        </div>
                       </div>
-                      <div className="mt-1.5 flex items-center gap-1.5 text-[9.5px] font-mono text-neutral-500 dark:text-neutral-400">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                        <span>{spec.pinRole}</span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
