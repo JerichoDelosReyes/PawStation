@@ -20,12 +20,17 @@ import {
   CloseIcon,
   RefreshIcon,
   PencilIcon,
+  ChevronDownIcon,
 } from "./Icons";
+import CatSwitcher from "./CatSwitcher";
 import { usePawStation, useScheduleTelemetry, type StationStatus } from "@/lib/station";
 import { supabase } from "@/lib/supabase";
 import { dbSync } from "@/lib/database-sync";
 import { useAuth } from "@/lib/auth-context";
 import CatTagSelect from "./CatTagSelect";
+import CompanionStats from "./CompanionStats";
+import { formatSchedule, parseSchedule } from "@/lib/schedule";
+import { describeSave, useStationRoutine } from "@/lib/station-routine";
 
 const MOBILE_NAV_TABS = [
   { id: 0 as const, label: "Companion", icon: CatIcon },
@@ -44,16 +49,6 @@ interface CatVisit {
 const VISIT_FETCH_LIMIT = 100;
 const RECENT_VISITS_SHOWN = 8;
 
-// Accepts "<enabled>|HH:MM,HH:MM" and the firmware default "HH:MM,HH:MM" (enabled)
-function parseSchedule(sched: string) {
-  const [flag, list] = sched.includes("|") ? sched.split("|") : ["1", sched];
-  const times = (list ?? "")
-    .split(",")
-    .map((t) => t.trim())
-    .filter(Boolean);
-  return { enabled: flag !== "0", times };
-}
-
 function formatClockTime(hhmm: string) {
   const [h, m] = hhmm.split(":").map(Number);
   if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
@@ -71,6 +66,7 @@ interface LiveStationProps {
   onOpenDiagnostics?: () => void;
   onOpenEditProfile?: () => void;
   onOpenHistory?: () => void;
+  onOpenAddCat?: () => void;
 }
 
 const isSupabaseConfigured = Boolean(
@@ -87,6 +83,7 @@ function LiveStation({
   onOpenDiagnostics,
   onOpenEditProfile,
   onOpenHistory,
+  onOpenAddCat,
 }: LiveStationProps) {
   const {
     telemetry,
@@ -95,8 +92,6 @@ function LiveStation({
     statusMessage,
     stationError,
     sendCommand,
-    publishSchedule,
-    lastSentSchedule,
   } = usePawStation();
 
   const { user, cats } = useAuth();
@@ -105,6 +100,25 @@ function LiveStation({
   const soleCatIdRef = useRef<string | null>(null);
   soleCatIdRef.current = soleCatId;
   const scheduleData = useScheduleTelemetry();
+
+  const [isCatMenuOpen, setIsCatMenuOpen] = useState(false);
+  const catMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isCatMenuOpen) return;
+    const handlePointer = (e: PointerEvent) => {
+      if (!catMenuRef.current?.contains(e.target as Node)) setIsCatMenuOpen(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsCatMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", handlePointer);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointer);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [isCatMenuOpen]);
 
   // Local visits state (starts empty for new accounts; populated from database or realtime telemetry)
   const [catVisits, setCatVisits] = useState<CatVisit[]>([]);
@@ -118,7 +132,8 @@ function LiveStation({
   // Routine schedule form state
   const [enabledRoutine, setEnabledRoutine] = useState(true);
   const [routineTimes, setRoutineTimes] = useState<string[]>(["08:00", "18:00"]);
-  const [sentPayload, setSentPayload] = useState<string | null>(null);
+  const { schedules, saveRoutine } = useStationRoutine();
+  const savedFeeding = schedules.feeding;
   const hasUserEditedRoutine = useRef(false);
   const activeVisitRef = useRef<{ startedAt: number; peakWeight: number } | null>(null);
   const prevFeedRef = useRef<{ lastAuto: string; dispensing: boolean } | null>(null);
@@ -131,18 +146,13 @@ function LiveStation({
     onStatusChange?.(stationStatus);
   }, [stationStatus, onStatusChange]);
 
-  // Sync routine schedule from telemetry
+  // Follow the saved feeding schedule until the owner starts editing
   useEffect(() => {
-    if (!scheduleData?.sched) return;
-    if (sentPayload && scheduleData.sched === sentPayload) {
-      setSentPayload(null);
-    }
-    if (!hasUserEditedRoutine.current || scheduleData.sched === lastSentSchedule) {
-      const { enabled, times } = parseSchedule(scheduleData.sched);
-      setEnabledRoutine(enabled);
-      setRoutineTimes(times.length > 0 ? times : ["08:00"]);
-    }
-  }, [scheduleData?.sched, lastSentSchedule, sentPayload]);
+    if (!savedFeeding || hasUserEditedRoutine.current) return;
+    const { enabled, times } = parseSchedule(savedFeeding);
+    setEnabledRoutine(enabled);
+    setRoutineTimes(times.length > 0 ? times : ["08:00"]);
+  }, [savedFeeding]);
 
   // Auto-record a visit when the cat leaves the platform, with its real peak weight and duration
   useEffect(() => {
@@ -289,6 +299,15 @@ function LiveStation({
     };
   }, [user?.id]);
 
+  // Tags saved on the history page apply here too
+  useEffect(
+    () =>
+      dbSync.onVisitTagged((visitId, catId) =>
+        setCatVisits((prev) => prev.map((v) => (v.id === visitId ? { ...v, cat_id: catId } : v)))
+      ),
+    []
+  );
+
   const handleTagVisit = async (visit: CatVisit, catId: string | null) => {
     const setTag = (value: string | null) =>
       setCatVisits((prev) => prev.map((v) => (v.id === visit.id ? { ...v, cat_id: value } : v)));
@@ -348,16 +367,14 @@ function LiveStation({
     setTimeout(() => setLastAction(null), 3000);
   };
 
-  const handleSaveRoutine = (e: React.FormEvent) => {
+  const handleSaveRoutine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isStationOnline) return;
-    const cleaned = Array.from(new Set(routineTimes.map((t) => t.trim()).filter(Boolean))).sort();
-    const payload = `${enabledRoutine ? 1 : 0}|${cleaned.join(",")}`;
-    setRoutineTimes(cleaned);
-    setSentPayload(payload);
-    publishSchedule(payload);
-    setLastAction("Feeding Routine Saved");
-    setTimeout(() => setLastAction(null), 3000);
+    const payload = formatSchedule(enabledRoutine, routineTimes);
+    const result = await saveRoutine("feeding", payload);
+    // Once saved, the form follows later changes made elsewhere
+    if (result.savedToDatabase) hasUserEditedRoutine.current = false;
+    setLastAction(describeSave(result));
+    setTimeout(() => setLastAction(null), 3500);
   };
 
   const formatTimeAgo = (isoString: string) => {
@@ -380,8 +397,6 @@ function LiveStation({
   const todayKey = new Date().toDateString();
   const todayCount = catVisits.filter((v) => new Date(v.visit_start).toDateString() === todayKey).length;
   const todayLabel = todayCount >= VISIT_FETCH_LIMIT ? `${VISIT_FETCH_LIMIT}+` : String(todayCount);
-  const lastVisit = catVisits[0];
-  const lastCatWeight = catVisits.find((v) => v.peak_weight_g >= 500)?.peak_weight_g;
 
   // Next feeding according to the schedule saved on the station, not unsaved form edits
   const nextFeed = (() => {
@@ -420,7 +435,7 @@ function LiveStation({
         <div
           className={`${
             mobileActiveCard === 0 ? "flex" : "hidden lg:flex"
-          } flex-col justify-between rounded-[28px] lg:rounded-[32px] bg-[#FAF7F0] dark:bg-[#161B26] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_4px_24px_rgb(0,0,0,0.03)] p-4 sm:p-5 xl:p-6 h-full min-h-0 overflow-hidden relative transition-all`}
+          } flex-col justify-between rounded-[28px] lg:rounded-[32px] bg-[#FAF7F0] dark:bg-[#161B26] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_4px_24px_rgb(0,0,0,0.03)] p-4 sm:p-5 xl:p-6 h-full min-h-0 overflow-y-auto relative transition-all`}
         >
           {/* Top Pill Header & Edit Shortcut */}
           <div className="flex items-center justify-between gap-2 relative z-10 shrink-0">
@@ -462,20 +477,46 @@ function LiveStation({
             />
 
             {/* Cat Avatar Container */}
-            <div className="relative z-10 w-32 h-32 sm:w-40 sm:h-40 xl:w-44 xl:h-44 rounded-full bg-gradient-to-tr from-[#D1C7BD] to-[#F5EFE6] dark:from-[#242C3C] dark:to-[#171D27] p-2 shadow-xl flex flex-col items-center justify-center border-4 border-white/60 dark:border-white/10">
+            <div className="relative z-10 w-24 h-24 xl:w-32 xl:h-32 [@media(max-height:900px)]:hidden rounded-full bg-gradient-to-tr from-[#D1C7BD] to-[#F5EFE6] dark:from-[#242C3C] dark:to-[#171D27] p-2 shadow-xl flex flex-col items-center justify-center border-4 border-white/60 dark:border-white/10">
               <div className="w-full h-full rounded-full bg-[#DFD7CE] dark:bg-[#1E2533] flex flex-col items-center justify-center relative overflow-hidden">
-                <CatIcon className="w-16 h-16 sm:w-20 sm:h-20 xl:w-24 xl:h-24 text-neutral-800 dark:text-neutral-200 fill-current" />
+                <CatIcon className="w-12 h-12 xl:w-16 xl:h-16 text-neutral-800 dark:text-neutral-200 fill-current" />
               </div>
             </div>
 
-            {/* Cat Identity Pill Badge */}
-            <div className="mt-3 px-4 sm:px-5 py-1.5 sm:py-2 rounded-full bg-white/80 dark:bg-white/10 backdrop-blur-md border border-black/[0.05] dark:border-white/10 flex items-center gap-1.5 shadow-sm shrink-0">
-              <span className="text-[13.5px] sm:text-[15px] font-bold text-neutral-900 dark:text-white">
-                {catName}
-              </span>
-              <span className="text-[12px] sm:text-[13px] text-neutral-500 dark:text-neutral-400">
-                · {catBreed}
-              </span>
+            {/* Cat Identity Pill: also switches between cats */}
+            <div ref={catMenuRef} className="relative z-30 mt-3 max-w-full shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsCatMenuOpen((open) => !open)}
+                aria-expanded={isCatMenuOpen}
+                aria-label={`${catName}, ${catBreed}. Switch cat`}
+                title="Switch Cat"
+                className="max-w-full pl-4 sm:pl-5 pr-3 py-1.5 sm:py-2 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 backdrop-blur-md border border-black/[0.05] dark:border-white/10 flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer"
+              >
+                <span className="text-[13.5px] sm:text-[15px] font-bold text-neutral-900 dark:text-white truncate">
+                  {catName}
+                </span>
+                <span className="text-[12px] sm:text-[13px] text-neutral-500 dark:text-neutral-400 truncate">
+                  · {catBreed}
+                </span>
+                <ChevronDownIcon
+                  className={`w-3.5 h-3.5 shrink-0 text-neutral-500 dark:text-neutral-400 transition-transform ${
+                    isCatMenuOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {isCatMenuOpen && (
+                <div
+                  onClick={(e) => {
+                    // Picking a cat or "Add Cat" closes the menu
+                    if ((e.target as HTMLElement).closest("button")) setIsCatMenuOpen(false);
+                  }}
+                  className="absolute left-1/2 -translate-x-1/2 top-full mt-2 w-60 rounded-2xl bg-white dark:bg-[#161B26] text-neutral-900 dark:text-white border border-black/10 dark:border-white/10 shadow-2xl p-3 [&>div]:mb-0"
+                >
+                  <CatSwitcher onAddCat={() => onOpenAddCat?.()} />
+                </div>
+              )}
             </div>
 
             {/* Live Presence Pill */}
@@ -497,31 +538,15 @@ function LiveStation({
 
             {/* Big Scale Weight (Cat on Platform) */}
             <div className="mt-2.5 text-center shrink-0">
-              <span className="text-[44px] sm:text-[54px] xl:text-[62px] font-black tracking-tight leading-none text-neutral-900 dark:text-white font-mono tabular-nums">
+              <span className="text-[40px] xl:text-[48px] font-black tracking-tight leading-none text-neutral-900 dark:text-white font-mono tabular-nums">
                 {live ? live.weight.toFixed(1) : "--"}
                 <span className="text-[20px] sm:text-[24px] ml-1.5 font-bold">g</span>
               </span>
             </div>
           </div>
 
-          {/* ── Today at a Glance ── */}
-          <dl className="grid grid-cols-3 gap-1.5 shrink-0">
-            {[
-              { label: "Visits Today", value: todayLabel },
-              { label: "Last Visit", value: lastVisit ? formatTimeAgo(lastVisit.visit_start) : "--" },
-              { label: "Last Weight", value: lastCatWeight ? `${(lastCatWeight / 1000).toFixed(2)} kg` : "--" },
-            ].map((stat) => (
-              <div
-                key={stat.label}
-                className="px-2 py-1.5 rounded-[16px] bg-[#E3DFD4] dark:bg-[#151A24] text-center"
-              >
-                <dt className="text-[9px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                  {stat.label}
-                </dt>
-                <dd className="text-[12.5px] font-bold text-neutral-900 dark:text-white mt-0.5">{stat.value}</dd>
-              </div>
-            ))}
-          </dl>
+          {/* ── Stats for the selected cat ── */}
+          <CompanionStats recentVisits={catVisits} />
 
           {/* ── Action Controls (Tare & Record Visit) ── */}
           <div className="flex items-center justify-center gap-3 mt-2 pt-2 border-t border-black/[0.06] dark:border-white/[0.06] shrink-0">

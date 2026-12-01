@@ -91,6 +91,8 @@ unsigned long dispenseT0 = 0;
 String feedingSchedule = "08:00,18:00";
 String lastAutoFeed    = "--";
 String lastCheckedMin  = "";
+String waterSchedule   = "0|";  // Off until the owner sets water times
+String lastAutoWater   = "--";
 
 // Schedule is saved to flash so it survives reboot and power loss
 Preferences prefs;
@@ -241,7 +243,11 @@ void loadSchedule() {
   if (prefs.isKey("sched")) {
     feedingSchedule = prefs.getString("sched", feedingSchedule);
   }
+  if (prefs.isKey("wsched")) {
+    waterSchedule = prefs.getString("wsched", waterSchedule);
+  }
   Serial.printf("[Scheduler] Active schedule: %s\n", feedingSchedule.c_str());
+  Serial.printf("[Scheduler] Water schedule: %s\n", waterSchedule.c_str());
 }
 
 void setSchedule(const String &value) {
@@ -250,29 +256,49 @@ void setSchedule(const String &value) {
   prefs.putString("sched", feedingSchedule);  // Written only on change to limit flash wear
 }
 
+void setWaterSchedule(const String &value) {
+  if (value.length() == 0 || value.length() > 80 || value == waterSchedule) return;
+  waterSchedule = value;
+  prefs.putString("wsched", waterSchedule);  // Written only on change to limit flash wear
+}
+
+// Formats: "HH:MM,HH:MM" or "<enabled>|HH:MM,HH:MM" (0 = disabled)
+bool scheduleHasTime(const String &schedule, const String &hhmm) {
+  if (schedule.startsWith("0|")) return false;
+
+  int startIndex = schedule.startsWith("1|") ? 2 : 0;
+  while (startIndex < (int)schedule.length()) {
+    int commaIndex = schedule.indexOf(',', startIndex);
+    if (commaIndex == -1) commaIndex = schedule.length();
+    String slot = schedule.substring(startIndex, commaIndex);
+    slot.trim();
+    if (slot == hhmm) return true;
+    startIndex = commaIndex + 1;
+  }
+  return false;
+}
+
 void checkSchedule(const String &clockStr, bool timeOk) {
   if (!timeOk) return;
   String currentHHMM = clockStr.substring(0, 5); // "HH:MM"
   if (currentHHMM == lastCheckedMin) return;
   lastCheckedMin = currentHHMM;
 
-  // Formats: "HH:MM,HH:MM" or "<enabled>|HH:MM,HH:MM" (0 = disabled)
-  if (feedingSchedule.startsWith("0|")) return;
+  if (scheduleHasTime(feedingSchedule, currentHHMM)) {
+    Serial.printf("[Scheduler] Auto-feed triggered for %s\n", currentHHMM.c_str());
+    triggerDispense();
+    lastAutoFeed = currentHHMM;
+  }
 
-  // Split comma-delimited schedule
-  int startIndex = feedingSchedule.startsWith("1|") ? 2 : 0;
-  while (startIndex < (int)feedingSchedule.length()) {
-    int commaIndex = feedingSchedule.indexOf(',', startIndex);
-    if (commaIndex == -1) commaIndex = feedingSchedule.length();
-    String scheduledSlot = feedingSchedule.substring(startIndex, commaIndex);
-    scheduledSlot.trim();
-    if (scheduledSlot == currentHHMM) {
-      Serial.printf("[Scheduler] Auto-feed triggered for %s\n", scheduledSlot.c_str());
-      triggerDispense();
-      lastAutoFeed = currentHHMM;
-      break;
+  if (scheduleHasTime(waterSchedule, currentHHMM)) {
+    if (waterSensorOk && waterLow) {
+      // Avoid running the pump dry
+      Serial.printf("[Scheduler] Water at %s skipped: water is low\n", currentHHMM.c_str());
+    } else {
+      Serial.printf("[Scheduler] Auto-water triggered for %s\n", currentHHMM.c_str());
+      triggerPump();
+      lastAutoWater = currentHHMM;
     }
-    startIndex = commaIndex + 1;
   }
 }
 
@@ -309,7 +335,9 @@ String buildTelemetryJson() {
   json += "\"clock\":\"" + clockStr + "\",";
   json += "\"timeOk\":" + String(timeOk ? "true" : "false") + ",";
   json += "\"sched\":\"" + feedingSchedule + "\",";
-  json += "\"lastAuto\":\"" + lastAutoFeed + "\"";
+  json += "\"lastAuto\":\"" + lastAutoFeed + "\",";
+  json += "\"waterSched\":\"" + waterSchedule + "\",";
+  json += "\"lastWater\":\"" + lastAutoWater + "\"";
   json += "}";
   return json;
 }
@@ -318,7 +346,15 @@ String buildTelemetryJson() {
 // 8. WEBSOCKET EVENT HANDLER
 // ==============================================================================
 void parseAndExecuteCommand(const String &cmdText) {
-  if (cmdText.indexOf("dispense") >= 0) {
+  int waterKey = cmdText.indexOf("\"watersched\":");
+  if (waterKey >= 0) {
+    int quote1 = cmdText.indexOf('"', cmdText.indexOf(':', waterKey));
+    int quote2 = cmdText.indexOf('"', quote1 + 1);
+    if (quote1 > 0 && quote2 > quote1) {
+      setWaterSchedule(cmdText.substring(quote1 + 1, quote2));
+      Serial.printf("[Scheduler] Water schedule updated to: %s\n", waterSchedule.c_str());
+    }
+  } else if (cmdText.indexOf("dispense") >= 0) {
     triggerDispense();
   } else if (cmdText.indexOf("pump") >= 0) {
     triggerPump();

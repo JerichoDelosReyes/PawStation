@@ -161,6 +161,16 @@ class DatabaseSyncService {
     return false;
   }
 
+  private tagListeners: Array<(visitId: string, catId: string | null) => void> = [];
+
+  // Keeps every open visit list in step when a tag is saved
+  public onVisitTagged(fn: (visitId: string, catId: string | null) => void): () => void {
+    this.tagListeners.push(fn);
+    return () => {
+      this.tagListeners = this.tagListeners.filter((l) => l !== fn);
+    };
+  }
+
   /**
    * Tags a visit with a cat, or clears the tag. Returns false if nothing was saved.
    */
@@ -169,6 +179,7 @@ class DatabaseSyncService {
     const queued = this.queue.find((item) => item.type === "visit" && item.id === visitId);
     if (queued) {
       queued.payload = { ...queued.payload, cat_id: catId };
+      this.tagListeners.forEach((fn) => fn(visitId, catId));
       return true;
     }
 
@@ -178,7 +189,9 @@ class DatabaseSyncService {
         .update({ cat_id: catId })
         .eq("id", visitId)
         .select("id");
-      return !error && Boolean(data?.length);
+      const saved = !error && Boolean(data?.length);
+      if (saved) this.tagListeners.forEach((fn) => fn(visitId, catId));
+      return saved;
     } catch {
       return false;
     }

@@ -39,10 +39,12 @@ export interface TelemetryData {
   timeOk: boolean;
   sched: string;
   lastAuto: string;
+  waterSched?: string; // Missing on firmware without a water schedule
 }
 
 export interface ScheduleTelemetryData {
   sched: string;
+  waterSched?: string;
   clock: string;
   timeOk: boolean;
   lastAuto: string;
@@ -78,6 +80,7 @@ export interface StationStatusContextValue {
   brokerError: string | null; // Compatibility alias
   sendCommand: (command: StationCommand) => void;
   publishSchedule: (scheduleString: string) => void;
+  publishWaterSchedule: (scheduleString: string) => void;
   lastSentSchedule: string | null;
   isConfigured: boolean;
   isBrokerConfigured: boolean; // Compatibility alias
@@ -351,6 +354,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
             timeOk: Boolean(data.timeOk),
             sched: data.sched || "08:00,18:00",
             lastAuto: data.lastAuto || "--",
+            waterSched: typeof data.waterSched === "string" ? data.waterSched : undefined,
           };
 
           setTelemetry(telemetryData);
@@ -358,6 +362,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
             if (
               prev &&
               prev.sched === telemetryData.sched &&
+              prev.waterSched === telemetryData.waterSched &&
               prev.clock === telemetryData.clock &&
               prev.timeOk === telemetryData.timeOk &&
               prev.lastAuto === telemetryData.lastAuto
@@ -366,6 +371,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
             }
             return {
               sched: telemetryData.sched,
+              waterSched: telemetryData.waterSched,
               clock: telemetryData.clock,
               timeOk: telemetryData.timeOk,
               lastAuto: telemetryData.lastAuto,
@@ -615,6 +621,33 @@ export function StationProvider({ children }: { children: ReactNode }) {
     [isStationOnline, esp32Host]
   );
 
+  const publishWaterSchedule = useCallback(
+    (scheduleString: string) => {
+      const trimmed = scheduleString.trim();
+      if (!isValidScheduleString(trimmed) || !isStationOnline) return;
+
+      // A separate key, so older firmware ignores it instead of changing the feeding times
+      const body = JSON.stringify({ type: "watersched", watersched: trimmed });
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(body);
+          return;
+        } catch {
+          // Fall through to HTTP
+        }
+      }
+
+      if (esp32Host && isValidStationHost(esp32Host)) {
+        fetch(buildHttpUrl(esp32Host, "/api/schedule"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        }).catch(() => {});
+      }
+    },
+    [isStationOnline, esp32Host]
+  );
+
   const statusValue = useMemo<StationStatusContextValue>(
     () => ({
       stationStatus,
@@ -624,6 +657,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
       brokerError: stationError, // Compatibility alias
       sendCommand,
       publishSchedule,
+      publishWaterSchedule,
       lastSentSchedule,
       isConfigured: Boolean(esp32Host),
       isBrokerConfigured: Boolean(esp32Host), // Compatibility alias
@@ -639,6 +673,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
       stationError,
       sendCommand,
       publishSchedule,
+      publishWaterSchedule,
       lastSentSchedule,
       esp32Host,
       setEsp32Host,
