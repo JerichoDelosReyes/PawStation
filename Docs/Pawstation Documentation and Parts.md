@@ -175,14 +175,14 @@ Commissioning order: connect the grounds first, then the sensors, then the servo
 - Arduino IDE with the Arduino-ESP32 board package, version 3.x.
 - Core Libraries: `WiFi.h`, `WebServer.h` (or `ESPAsyncWebServer.h`), `WebSocketsServer.h`, `ESPmDNS.h`.
 - Peripheral Libraries: `HX711` (Bogdan Necula) and `ESP32Servo`.
-- Sketch file: `PawStationDirect.ino`.
+- Sketch file: `PawStationCode/PawStationCode.ino`.
 
 ### 4.2 Configuration
 
 |   |   |   |
 |---|---|---|
 |Setting|Default|Meaning|
-|WIFI_SSID, WIFI_PASS|Placeholder|The 2.4 GHz network the ESP32 joins (or SoftAP credentials)|
+|AP_SSID, AP_PASSWORD|PawStation-AP, pawstation123|Setup hotspot. Home Wi-Fi is not set in code, see section 4.6|
 |STATION_HOSTNAME|pawstation|mDNS hostname (`pawstation.local`)|
 |HTTP_PORT|80|Embedded REST API port|
 |WS_PORT|81|Embedded WebSocket server port (or port 80 path `/ws`)|
@@ -218,6 +218,21 @@ Calibrate the water sensor too: read the value with the probe dry and in water, 
 - Close the Serial Monitor before uploading, because an open monitor locks the port.
 - If the port does not appear, use a cable that carries data, plug it straight into the Mac and check System Information under USB.
 - If uploading fails with a packet or checksum error, lower the upload speed to 115200, hold the BOOT button when Connecting appears, and disconnect the 5 V parts during the upload.
+
+### 4.6 Wi-Fi setup portal
+
+Home Wi-Fi is entered in a setup portal served by the ESP32 and saved in its flash memory.
+
+1. Power the station. With no saved network, or when the saved one cannot be reached, it starts the `PawStation-AP` hotspot.
+2. Join `PawStation-AP` (password `pawstation123`) from a phone or computer. The setup page should pop up. If it does not, open `http://192.168.4.1`.
+3. Choose a 2.4 GHz network or type its name, enter the password and press Connect Station.
+4. On success the page shows the station's IP address and the hotspot closes after about a minute. The network is saved only after it connects.
+
+To change networks, hold the BOOT button for 3 seconds after the station has started. This erases the saved network and reopens the portal. Do not hold BOOT while powering on, because that starts upload mode.
+
+If a working connection stays lost for 30 seconds, the hotspot returns. The station retries the saved network every 60 seconds while nobody is connected to the hotspot.
+
+The Wi-Fi routes (`/api/wifi/scan`, `/api/wifi/connect`, `/api/wifi/status`) work only through the hotspot. The password is never sent back. It is stored unencrypted in flash, and the portal uses plain HTTP protected only by the hotspot's WPA2 password. While on the hotspot, the direct control console is at `http://192.168.4.1/console`.
 
 ## 5. Direct Wi-Fi, REST, and WebSocket Interface
 
