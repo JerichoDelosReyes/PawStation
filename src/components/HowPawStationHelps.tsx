@@ -12,6 +12,8 @@ interface HelpCard {
   shortDesc: string;
   fullDesc: string;
   icon: typeof KibbleIcon;
+  badge: string;
+  badgeLabel: string;
   render3D: React.ReactNode;
 }
 
@@ -23,6 +25,8 @@ const CARDS: HelpCard[] = [
     fullDesc:
       "Scan your cat's exact feeding frequency and consumption habits in real-time. Detect irregularities such as skipped meals, sudden overeating, or rapid weight fluctuations using 24-bit continuous load-cell metrics.",
     icon: KibbleIcon,
+    badge: "35g",
+    badgeLabel: "Typical meal, weighed live",
     render3D: (
       <div className="relative w-28 h-28 flex items-center justify-center">
         {/* Minimalist 3D Chute & Kibble Visual */}
@@ -42,6 +46,8 @@ const CARDS: HelpCard[] = [
     fullDesc:
       "Eliminate mealtime anxiety and whisker fatigue. The SG90 servo cuts PWM hold-duty immediately to eliminate motor hum, while the 600ms cosine decay pump prevents water splashing and electric transients.",
     icon: WaterDropIcon,
+    badge: "0dB",
+    badgeLabel: "Servo hum after dispense",
     render3D: (
       <div className="relative w-28 h-28 flex items-center justify-center">
         {/* Minimalist 3D Fluidics Visual */}
@@ -61,6 +67,8 @@ const CARDS: HelpCard[] = [
     fullDesc:
       "Track baseline feline wellness non-invasively. The 10kg load cell measures entry mass and meal grams with ±0.1g resolution, streaming encrypted telemetry to your private cloud dashboard.",
     icon: ShieldIcon,
+    badge: "24b",
+    badgeLabel: "Load-cell ADC resolution",
     render3D: (
       <div className="relative w-28 h-28 flex items-center justify-center">
         {/* Minimalist 3D Biometric Scale Visual */}
@@ -76,13 +84,10 @@ const CARDS: HelpCard[] = [
 ];
 
 export default function HowPawStationHelps() {
-  const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
+  const [flipped, setFlipped] = useState<Record<number, boolean>>({});
 
   const toggleCard = (idx: number) => {
-    setExpandedCards((prev) => ({
-      ...prev,
-      [idx]: !prev[idx],
-    }));
+    setFlipped((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
   return (
@@ -119,75 +124,87 @@ export default function HowPawStationHelps() {
           </div>
         </motion.div>
 
-        {/* 3 Numbered Minimalist Feature Cards with Click / Touch Expansion */}
+        {/* 3 Numbered Feature Cards — tap / click / Enter flips to reveal details */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {CARDS.map((card, idx) => {
-            const isExpanded = !!expandedCards[idx];
+            const isFlipped = !!flipped[idx];
             return (
               <motion.div
                 key={card.number}
-                layout
-                role="button"
-                tabIndex={0}
-                aria-expanded={isExpanded}
-                onClick={() => toggleCard(idx)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    toggleCard(idx);
-                  }
-                }}
                 initial={{ opacity: 0, y: 24 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.05 }}
-                transition={{
-                  duration: 0.5,
-                  delay: idx * 0.08,
-                  ease: IOS_EASE,
-                  layout: { duration: 0.28, ease: IOS_EASE },
-                }}
-                className={`group relative p-6 sm:p-8 rounded-2xl transition-colors duration-200 flex flex-col justify-between h-full min-h-[380px] sm:min-h-[420px] cursor-pointer overflow-hidden border touch-manipulation select-none active:scale-[0.99] ${
-                  isExpanded
-                    ? "bg-[#1C1C22] border-white/35 shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/10"
-                    : "bg-[#161619] border-white/10 hover:border-white/25 hover:bg-[#19191D] shadow-lg"
-                }`}
+                transition={{ duration: 0.5, delay: idx * 0.08, ease: IOS_EASE }}
+                className="[perspective:1400px]"
               >
-                {/* Number tag at top */}
                 <div
-                  className={`text-[12px] font-mono transition-colors ${
-                    isExpanded ? "text-white font-bold" : "text-[#6B7280] group-hover:text-neutral-300"
-                  }`}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isFlipped}
+                  aria-label={`${card.title}. ${isFlipped ? "Showing details, activate to flip back" : "Activate to flip and see details"}`}
+                  onClick={() => toggleCard(idx)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      toggleCard(idx);
+                    }
+                  }}
+                  style={{ transform: isFlipped ? "rotateY(180deg)" : "rotateY(0deg)" }}
+                  className="group relative grid h-full cursor-pointer select-none touch-manipulation rounded-2xl outline-none [transform-style:preserve-3d] transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:duration-0 focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#111113]"
                 >
-                  {card.number}
-                </div>
+                  {/* FRONT — both faces share one grid cell, so the card is as tall as the taller face at any width */}
+                  <div
+                    aria-hidden={isFlipped}
+                    className="[grid-area:1/1] [backface-visibility:hidden] [-webkit-backface-visibility:hidden] p-6 sm:p-8 rounded-2xl flex flex-col justify-between min-h-[380px] sm:min-h-[420px] overflow-hidden border bg-[#161619] border-white/10 group-hover:border-white/25 group-hover:bg-[#19191D] shadow-lg transition-colors duration-200"
+                  >
+                    <div className="flex items-center justify-between text-[12px] font-mono">
+                      <span className="text-[#6B7280] group-hover:text-neutral-300 transition-colors">{card.number}</span>
+                      <span className="inline-flex items-center gap-1.5 text-[#6B7280] group-hover:text-neutral-300 transition-colors">
+                        <FlipGlyph />
+                        <span>Flip</span>
+                      </span>
+                    </div>
 
-                {/* Center 3D Render with Gentle Float on GPU */}
-                <div className="flex-1 my-auto py-5 sm:py-8 flex items-center justify-center pointer-events-none">
-                  <div className={idx % 2 === 0 ? "animate-float" : "animate-float-delayed"}>
-                    {card.render3D}
-                  </div>
-                </div>
-
-                {/* Bottom Content Area */}
-                <div className="relative z-10 pt-2">
-                  <h3 className="text-[19px] sm:text-[22px] font-bold text-white tracking-tight leading-snug mb-2.5 min-h-[48px] sm:min-h-[54px] flex items-end">
-                    {card.title}
-                  </h3>
-
-                  {/* Description changes smoothly on Click / Touch */}
-                  <div className="overflow-hidden">
-                    <p className="text-[13px] sm:text-[14px] leading-relaxed text-[#9CA3AF] transition-colors duration-200">
-                      {isExpanded ? card.fullDesc : card.shortDesc}
-                    </p>
-
-                    {isExpanded && (
-                      <div className="pt-3">
-                        <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-white">
-                          <span>Learn more</span>
-                          <span>→</span>
-                        </span>
+                    <div className="flex-1 my-auto py-5 sm:py-8 flex items-center justify-center pointer-events-none">
+                      <div className={idx % 2 === 0 ? "animate-float" : "animate-float-delayed"}>
+                        {card.render3D}
                       </div>
-                    )}
+                    </div>
+
+                    <div className="relative z-10 pt-2">
+                      <h3 className="text-[19px] sm:text-[22px] font-bold text-white tracking-tight leading-snug mb-2.5 min-h-[48px] sm:min-h-[54px] flex items-end">
+                        {card.title}
+                      </h3>
+                      <p className="text-[13px] sm:text-[14px] leading-relaxed text-[#9CA3AF]">{card.shortDesc}</p>
+                    </div>
+                  </div>
+
+                  {/* BACK */}
+                  <div
+                    aria-hidden={!isFlipped}
+                    style={{ transform: "rotateY(180deg)" }}
+                    className="[grid-area:1/1] [backface-visibility:hidden] [-webkit-backface-visibility:hidden] p-6 sm:p-8 rounded-2xl flex flex-col min-h-[380px] sm:min-h-[420px] overflow-hidden border bg-[#1C1C22] border-white/35 shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/10"
+                  >
+                    <div className="flex items-center justify-between text-[12px] font-mono">
+                      <span className="text-white font-bold">{card.number}</span>
+                      <span className="inline-flex items-center gap-1.5 text-neutral-300">
+                        <FlipGlyph />
+                        <span>Back</span>
+                      </span>
+                    </div>
+
+                    <h3 className="mt-6 sm:mt-8 text-[19px] sm:text-[22px] font-bold text-white tracking-tight leading-snug">
+                      {card.title}
+                    </h3>
+
+                    <p className="mt-3 text-[13.5px] sm:text-[15px] leading-relaxed text-[#C4C7CE]">{card.fullDesc}</p>
+
+                    <div className="mt-auto pt-6 flex items-center gap-3 border-t border-white/10">
+                      <span className="shrink-0 w-11 h-11 rounded-full bg-white text-black flex items-center justify-center font-mono text-[12px] font-bold">
+                        {card.badge}
+                      </span>
+                      <span className="text-[12px] sm:text-[13px] text-[#9CA3AF] leading-snug">{card.badgeLabel}</span>
+                    </div>
                   </div>
                 </div>
               </motion.div>
@@ -196,5 +213,16 @@ export default function HowPawStationHelps() {
         </div>
       </div>
     </section>
+  );
+}
+
+function FlipGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.5 8a5.5 5.5 0 0 1 9.6-3.7" />
+      <path d="M12.5 2v2.8H9.7" />
+      <path d="M13.5 8a5.5 5.5 0 0 1-9.6 3.7" />
+      <path d="M3.5 14v-2.8h2.8" />
+    </svg>
   );
 }
