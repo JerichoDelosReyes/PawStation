@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/lib/auth-context";
 
@@ -222,6 +222,53 @@ function MaterialMarqueeRow({
   ariaLabel,
 }: MaterialRowProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const hoveredRef = useRef(false);
+  const touchingRef = useRef(false);
+
+  // Drift by moving scrollLeft (not a CSS transform) so swipe and trackpad
+  // scrolling work. The items are rendered twice, so jumping by half loops.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    let frame = 0;
+    let prevTime = performance.now();
+    let idleUntil = 0;
+    let pos = direction === "left" ? 1 : el.scrollWidth / 2;
+    el.scrollLeft = pos;
+    let written = el.scrollLeft;
+
+    const tick = (time: number) => {
+      const dt = Math.min(time - prevTime, 50) / 1000;
+      prevTime = time;
+      const half = el.scrollWidth / 2;
+
+      // Moved by someone else (finger, trackpad, arrow): back off for a moment
+      if (Math.abs(el.scrollLeft - written) > 1) {
+        idleUntil = time + 1200;
+        pos = el.scrollLeft;
+        written = el.scrollLeft;
+      }
+
+      const paused =
+        reduceMotion || hoveredRef.current || touchingRef.current || time < idleUntil;
+      if (!paused) {
+        pos += (direction === "left" ? 1 : -1) * (half / speedSeconds) * dt;
+      }
+
+      const wrapped = pos < 1 ? pos + half : pos > half + 1 ? pos - half : pos;
+      if (!paused || wrapped !== pos) {
+        pos = wrapped;
+        el.scrollLeft = pos;
+        written = el.scrollLeft;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [direction, speedSeconds]);
 
   const handleArrowScroll = (arrowDir: "left" | "right") => {
     if (!containerRef.current) return;
@@ -233,7 +280,13 @@ function MaterialMarqueeRow({
     <div
       role="region"
       aria-label={ariaLabel}
-      className="group/row relative w-full overflow-hidden py-1 sm:py-2 touch-pan-y"
+      className="group/row relative w-full"
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") hoveredRef.current = true;
+      }}
+      onPointerLeave={() => {
+        hoveredRef.current = false;
+      }}
     >
       {/* Subtle Desktop Left Arrow */}
       <button
@@ -248,14 +301,18 @@ function MaterialMarqueeRow({
       {/* Hardware-Accelerated Marquee Track */}
       <div
         ref={containerRef}
-        className="flex w-full overflow-x-hidden no-scrollbar select-none"
+        onTouchStart={() => {
+          touchingRef.current = true;
+        }}
+        onTouchEnd={() => {
+          touchingRef.current = false;
+        }}
+        onTouchCancel={() => {
+          touchingRef.current = false;
+        }}
+        className="flex w-full overflow-x-auto overscroll-x-contain no-scrollbar select-none py-1 sm:py-2"
       >
-        <div
-          className={`flex w-max gap-4 sm:gap-6 pr-4 sm:pr-6 shrink-0 ${
-            direction === "left" ? "animate-ticker" : "animate-ticker-reverse"
-          } group-hover/row:[animation-play-state:paused] [will-change:transform] transform-gpu`}
-          style={{ animationDuration: `${speedSeconds}s` }}
-        >
+        <div className="flex w-max gap-4 sm:gap-6 pr-4 sm:pr-6 shrink-0">
           {/* Render 2 continuous sets for a seamless infinite loop */}
           {items.map((item, idx) => (
             <MaterialCard key={`set1-${item.id}-${idx}`} item={item} />
