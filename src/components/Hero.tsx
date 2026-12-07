@@ -10,9 +10,8 @@ import InverseCorner from "./InverseCorner";
 import ThemeTogglePill from "./ThemeTogglePill";
 
 const navLinks = [
-  { label: "Features", href: "/#features" },
   { label: "Materials", href: "/#materials" },
-  { label: "Architecture", href: "/#blueprint" },
+  { label: "Features", href: "/#features" },
   { label: "FAQ", href: "/#faq" },
 ];
 

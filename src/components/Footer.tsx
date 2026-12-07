@@ -188,22 +188,16 @@ function Footer() {
               Homepage
             </Link>
             <a
-              href="/#features"
-              className="hover:text-white transition-colors duration-200"
-            >
-              Features
-            </a>
-            <a
               href="/#materials"
               className="hover:text-white transition-colors duration-200"
             >
               Materials
             </a>
             <a
-              href="/#blueprint"
+              href="/#features"
               className="hover:text-white transition-colors duration-200"
             >
-              Architecture
+              Features
             </a>
             <a
               href="/#faq"

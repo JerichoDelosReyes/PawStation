@@ -7,9 +7,8 @@ import { PawIcon, MenuIcon, CloseIcon } from "./Icons";
 import { useAuth } from "@/lib/auth-context";
 
 const navLinks = [
-  { label: "Features", href: "/#features" },
   { label: "Materials", href: "/#materials" },
-  { label: "Architecture", href: "/#blueprint" },
+  { label: "Features", href: "/#features" },
   { label: "FAQ", href: "/#faq" },
 ];
 
