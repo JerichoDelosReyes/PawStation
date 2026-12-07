@@ -10,6 +10,7 @@ const navLinks = [
   { label: "Materials", href: "/#materials" },
   { label: "Features", href: "/#features" },
   { label: "FAQ", href: "/#faq" },
+  { label: "Contact Us", href: "/#contact" },
 ];
 
 export default function Navbar() {

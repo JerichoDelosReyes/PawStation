@@ -101,7 +101,7 @@ function Footer() {
 
   return (
     <>
-      <footer ref={footerRef} className="relative w-full bg-black text-white pt-16 sm:pt-20 lg:pt-24 pb-[calc(4rem+env(safe-area-inset-bottom,0px))] px-6 border-t border-white/[0.06] overflow-hidden">
+      <footer id="contact" ref={footerRef} className="relative w-full bg-black text-white pt-16 sm:pt-20 lg:pt-24 pb-[calc(4rem+env(safe-area-inset-bottom,0px))] px-6 border-t border-white/[0.06] overflow-hidden">
         {/* Subtle Low-Opacity Cat Footprints Ambient Background with Scroll Drift */}
         <motion.div
           style={{ y: footprintY }}

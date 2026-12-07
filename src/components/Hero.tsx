@@ -13,6 +13,7 @@ const navLinks = [
   { label: "Materials", href: "/#materials" },
   { label: "Features", href: "/#features" },
   { label: "FAQ", href: "/#faq" },
+  { label: "Contact Us", href: "/#contact" },
 ];
 
 const IOS_EASE = [0.16, 1, 0.3, 1] as const;
