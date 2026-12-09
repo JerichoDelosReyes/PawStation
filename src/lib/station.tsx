@@ -289,8 +289,23 @@ export function StationProvider({ children }: { children: ReactNode }) {
         setStationStatus("offline");
         setStatusMessage("station offline");
         setStationError(`ESP32 unreachable at ${esp32Host}`);
+        // A reset ESP32 can leave the socket half-open (no close event). Drop it so the
+        // HTTP poll resumes and a fresh WebSocket is opened without a page refresh.
+        const stale = wsRef.current;
+        if (stale) {
+          stale.onopen = null;
+          stale.onmessage = null;
+          stale.onerror = null;
+          stale.onclose = null;
+          try { stale.close(); } catch { /* ignore */ }
+          wsRef.current = null;
+        }
+        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = setTimeout(() => connectWsRef.current?.(), 1000);
       }, timeoutMs);
     };
+
+    const connectWsRef: { current: (() => void) | null } = { current: null };
 
     // Start initial watchdog timer: if ESP32 cannot be reached within 4.5s, mark offline
     resetWatchdog(4500);
@@ -437,6 +452,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    connectWsRef.current = connectWs;
     connectWs();
 
     // Hybrid HTTP telemetry poll (runs every 1.2s whenever WS is not actively delivering)
