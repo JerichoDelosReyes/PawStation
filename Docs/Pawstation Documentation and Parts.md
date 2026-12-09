@@ -186,7 +186,7 @@ Commissioning order: connect the grounds first, then the sensors, then the servo
 |STATION_HOSTNAME|pawstation|mDNS hostname (`pawstation.local`)|
 |HTTP_PORT|80|Embedded REST API port|
 |WS_PORT|81|Embedded WebSocket server port (or port 80 path `/ws`)|
-|CALIBRATION_FACTOR|420.0|Scale calibration, see section 4.4|
+|CALIBRATION_FACTOR|168.2|Scale calibration, see section 4.4|
 |CAT_WEIGHT_G|500|Weight in grams that counts as a visit|
 |LOW_WATER_RAW|1500|Sensor reading below this means the reservoir is low|
 |SERVO_FILL_POS, SERVO_DROP_POS|20, 160 degrees|Feeder disc positions, narrower than full travel to avoid stalling|

@@ -44,8 +44,9 @@ const char* NTP_SERVER_2        = "time.google.com";
 // ==============================================================================
 // 3. HARDWARE & CALIBRATION CONSTANTS
 // ==============================================================================
-// Use negative calibration factor (-420.0) so downward platform pressure produces positive weight
-float CALIBRATION_FACTOR = -420.0;   // Tune with a known weight (e.g. 500g)
+// Raw counts per gram, measured with a 3 kg weight on this load cell.
+// The sign makes downward pressure read as positive weight.
+float CALIBRATION_FACTOR = 168.2;
 const int CAT_WEIGHT_G   = 500;      // Grams threshold to detect cat visit
 const int LOW_WATER_RAW  = 1500;     // Raw ADC threshold: below this = low water
 
@@ -71,6 +72,14 @@ WebSocketsServer webSocket = WebSocketsServer(81);
 float weightG    = 0.0;
 long  rawValue   = 0;
 bool  scaleOk    = false;
+
+// Recent HX711 readings. The median ignores the odd corrupted sample.
+const int SCALE_SAMPLES = 9;
+long scaleSamples[SCALE_SAMPLES];
+int  sampleCount = 0;
+int  sampleNext  = 0;
+bool tarePending = true;   // Zero as soon as the first full set is read
+unsigned long lastSampleMs = 0;
 int   waterRaw   = 0;
 bool  waterLow   = false;
 bool  waterSensorOk = false;
@@ -144,12 +153,13 @@ String getCurrentTimeStr(bool &isOk) {
 // ==============================================================================
 // 6. HELPER FUNCTIONS: ACTUATORS & HARDWARE DIAGNOSTICS
 // ==============================================================================
+// Plain GPIO drive instead of LEDC, so the servo library cannot take the pump's PWM timer.
+// Full on and full off are real levels; the soft-stop ramp is software PWM in updatePump().
+int pumpDuty = 0;
 void pumpWrite(int duty) {
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcWriteChannel(PUMP_PWM_CHANNEL, duty);
-#else
-  ledcWrite(PUMP_PWM_CHANNEL, duty);
-#endif
+  pumpDuty = duty;
+  if (duty >= 255) digitalWrite(PUMP_PIN, HIGH);
+  else if (duty <= 0) digitalWrite(PUMP_PIN, LOW);
 }
 
 // XY-MOS optocoupler trigger input has ~1k resistor series to GND
@@ -160,13 +170,8 @@ bool checkPumpMosfetConnection() {
   delayMicroseconds(50);
   bool connected = (digitalRead(PUMP_PIN) == LOW);
 
-  // Restore PWM configuration immediately
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcAttachChannel(PUMP_PIN, PUMP_PWM_FREQ, PUMP_PWM_RES, PUMP_PWM_CHANNEL);
-#else
-  ledcSetup(PUMP_PWM_CHANNEL, PUMP_PWM_FREQ, PUMP_PWM_RES);
-  ledcAttachPin(PUMP_PIN, PUMP_PWM_CHANNEL);
-#endif
+  // Back to driving the pin
+  pinMode(PUMP_PIN, OUTPUT);
   pumpWrite(0);
   return connected;
 }
@@ -209,9 +214,53 @@ void triggerPump() {
   }
 }
 
+// Only requests the tare; sampleScale() applies it from fresh readings
 void triggerTare() {
-  if (scale.wait_ready_timeout(500)) {
-    scale.tare(5);
+  tarePending = true;
+  sampleCount = 0;
+  sampleNext = 0;
+  Serial.println("[Scale] Tare requested");
+}
+
+void sortSamples(long *out) {
+  for (int i = 0; i < sampleCount; i++) {
+    long v = scaleSamples[i];
+    int j = i - 1;
+    while (j >= 0 && out[j] > v) {
+      out[j + 1] = out[j];
+      j--;
+    }
+    out[j + 1] = v;
+  }
+}
+
+long medianSample() {
+  long sorted[SCALE_SAMPLES];
+  sortSamples(sorted);
+  return sorted[sampleCount / 2];
+}
+
+long sampleSpread() {
+  long sorted[SCALE_SAMPLES];
+  sortSamples(sorted);
+  return sorted[sampleCount - 1] - sorted[0];
+}
+
+// Reads one conversion when ready (about 10 per second), without blocking
+void sampleScale() {
+  if (!scale.is_ready()) return;
+  long v = scale.read();
+  if (v == 8388607L || v == -8388608L) return;   // Saturated: open or shorted input
+
+  scaleSamples[sampleNext] = v;
+  sampleNext = (sampleNext + 1) % SCALE_SAMPLES;
+  if (sampleCount < SCALE_SAMPLES) sampleCount++;
+  lastSampleMs = millis();
+
+  if (tarePending && sampleCount == SCALE_SAMPLES) {
+    scale.set_offset(medianSample());
+    tarePending = false;
+    weightG = 0.0;
     Serial.println("[Scale] Zeroed / Tared");
   }
 }
@@ -231,6 +280,11 @@ void updatePump(unsigned long now) {
     } else {
       pumpWrite(255 - (int)(255UL * elapsed / PUMP_RAMPDOWN_MS));
     }
+  }
+
+  // Software PWM for the soft-stop ramp (1 kHz)
+  if (pumpDuty > 0 && pumpDuty < 255) {
+    digitalWrite(PUMP_PIN, (micros() % 1000UL) < (unsigned long)pumpDuty * 1000UL / 255UL);
   }
 }
 
@@ -481,7 +535,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 <body>
   <div class="card">
     <h1>PAWSTATION DIRECT</h1>
-    <div class="metric"><div class="label">Scale Weight</div><div class="val" id="w">-- g</div></div>
+    <div class="metric"><div class="label">Scale Weight</div><div class="val" id="w">-- kg</div></div>
     <div class="metric"><div class="label">Water Reservoir</div><div class="val" id="water">--</div></div>
     <div class="metric"><div class="label">Cat Visits Today</div><div class="val" id="v">--</div></div>
     <div class="metric"><div class="label">Hardware Diagnostics</div><div class="val" id="hw" style="font-size:12px;font-weight:600;letter-spacing:0.5px;line-height:1.7;">--</div></div>
@@ -494,7 +548,7 @@ const char index_html[] PROGMEM = R"rawliteral(
   <script>
     setInterval(() => {
       fetch('/api/telemetry').then(r => r.json()).then(d => {
-        document.getElementById('w').textContent = d.weight.toFixed(1) + ' g';
+        document.getElementById('w').textContent = (d.weight / 1000).toFixed(2) + ' kg';
         document.getElementById('water').textContent = d.waterLow ? 'LOW REFILL' : 'NORMAL (' + d.water + ')';
         document.getElementById('v').textContent = d.visits + (d.cat ? ' (CAT HERE)' : '');
         if (d.components) {
@@ -1129,25 +1183,17 @@ void setup() {
   Serial.printf("[Servo] Feeder SG90: %s\n", servoOk ? "CONNECTED / READY" : "CHECK WIRING");
 
   // Initialize Pump PWM & MOSFET Connection Test
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcAttachChannel(PUMP_PIN, PUMP_PWM_FREQ, PUMP_PWM_RES, PUMP_PWM_CHANNEL);
-#else
-  ledcSetup(PUMP_PWM_CHANNEL, PUMP_PWM_FREQ, PUMP_PWM_RES);
-  ledcAttachPin(PUMP_PIN, PUMP_PWM_CHANNEL);
-#endif
+  pinMode(PUMP_PIN, OUTPUT);
+  digitalWrite(PUMP_PIN, LOW);
   pumpWrite(0);
   pumpOk = checkPumpMosfetConnection();
   Serial.printf("[Pump MOSFET] XY-MOS Module: %s\n", pumpOk ? "CONNECTED" : "CHECK WIRING (OPEN CIRCUIT)");
 
-  // Initialize HX711 Scale
-  scale.begin(HX_DT_PIN, HX_SCK_PIN);
-  if (scale.wait_ready_timeout(1000)) {
-    scale.set_scale(CALIBRATION_FACTOR);
-    scale.tare(5);
-    scaleOk = true;
-    Serial.println("[Scale] HX711 connected and tared successfully.");
-  } else {
-    scaleOk = false;
+  // Initialize HX711 Scale. Zeroing happens in loop() once enough samples arrive.
+  // true = slow the clock down; the ESP32 is too fast for the HX711 otherwise
+  scale.begin(HX_DT_PIN, HX_SCK_PIN, true);
+  scale.set_scale(CALIBRATION_FACTOR);
+  if (!scale.wait_ready_timeout(1000)) {
     Serial.println("[Scale] WARNING: HX711 not detected. Continuing in offline scale mode.");
   }
 
@@ -1270,6 +1316,7 @@ void loop() {
   maintainWifi(now);
 
   updatePump(now);
+  sampleScale();
 
   if (dispensing && now - dispenseT0 >= DISPENSE_MS) {
     feeder.write(SERVO_FILL_POS);
@@ -1296,24 +1343,14 @@ void loop() {
       }
     }
 
-    // Wait up to 150ms for 10Hz HX711 conversion cycle (~100ms)
-    if (scale.wait_ready_timeout(150)) {
-      if (!scaleOk) {
-        scale.set_scale(CALIBRATION_FACTOR);
-        scale.tare(3);
-        scaleOk = true;
-      }
-      rawValue = scale.read();
-      float delta = (float)(rawValue - scale.get_offset());
-      float rawWeight = delta / CALIBRATION_FACTOR;
+    scaleOk = lastSampleMs > 0 && millis() - lastSampleMs < 1500;
+    if (scaleOk && !tarePending && sampleCount > 0) {
+      rawValue = medianSample();
+      float rawWeight = (float)(rawValue - scale.get_offset()) / CALIBRATION_FACTOR;
       // Filter micro noise around 0, but preserve true negative readings so wiring polarity can be debugged
-      if (fabs(rawWeight) < 2.0) {
-        weightG = 0.0;
-      } else {
-        weightG = rawWeight;
-      }
-    } else {
-      scaleOk = false;
+      weightG = fabs(rawWeight) < 2.0 ? 0.0 : rawWeight;
+      // A large spread with nothing moving points to wiring or power noise
+      Serial.printf("[Scale] raw=%ld spread=%ld weight=%.1fg\n", rawValue, sampleSpread(), weightG);
     }
 
     waterRaw = analogRead(MOISTURE_PIN);
