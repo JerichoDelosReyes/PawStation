@@ -434,7 +434,7 @@ export default function HistoryView() {
                         className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 rounded-[18px] bg-[#D7E5C1] dark:bg-[#202E1B] text-[#243F14] dark:text-[#CBE5A8]"
                       >
                         <span className="text-[12.5px] font-bold font-mono">{formatTime(v.visit_start)}</span>
-                        <span className="text-[11.5px] font-semibold">{v.peak_weight_g.toFixed(0)} g</span>
+                        <span className="text-[11.5px] font-semibold">{formatKg(v.peak_weight_g / 1000)}</span>
                         <span className="text-[11px] opacity-80">
                           {v.duration_seconds == null ? "Duration unknown" : `${v.duration_seconds} s`}
                         </span>

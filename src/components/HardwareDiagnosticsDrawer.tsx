@@ -16,6 +16,7 @@ import {
   RefreshIcon,
 } from "./Icons";
 import { usePawStation, isValidStationHost, isPrivateHost, buildHttpUrl } from "@/lib/station";
+import { formatKg } from "@/lib/visit-stats";
 
 interface HardwareDiagnosticsDrawerProps {
   isOpen: boolean;
@@ -597,7 +598,7 @@ export default function HardwareDiagnosticsDrawer({
                     </div>
                     <div className="mt-1 flex items-baseline justify-between gap-1">
                       <span className="text-[13px] font-bold font-mono text-neutral-900 dark:text-white block">
-                        {telemetry ? `${telemetry.weight.toFixed(1)} g` : "--"}
+                        {telemetry ? formatKg(telemetry.weight / 1000) : "--"}
                       </span>
                       {telemetry?.raw !== undefined && (
                         <span className="text-[10px] font-mono text-neutral-400 dark:text-neutral-500 truncate" title={`Raw ADC: ${telemetry.raw}`}>

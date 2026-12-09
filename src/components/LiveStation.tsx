@@ -31,6 +31,7 @@ import CatTagSelect from "./CatTagSelect";
 import CompanionStats from "./CompanionStats";
 import { formatSchedule, parseSchedule } from "@/lib/schedule";
 import { describeSave, useStationRoutine } from "@/lib/station-routine";
+import { formatKg } from "@/lib/visit-stats";
 
 const MOBILE_NAV_TABS = [
   { id: 0 as const, label: "Companion", icon: CatIcon },
@@ -539,8 +540,8 @@ function LiveStation({
             {/* Big Scale Weight (Cat on Platform) */}
             <div className="mt-2.5 text-center shrink-0">
               <span className="text-[40px] xl:text-[48px] font-black tracking-tight leading-none text-neutral-900 dark:text-white font-mono tabular-nums">
-                {live ? live.weight.toFixed(1) : "--"}
-                <span className="text-[20px] sm:text-[24px] ml-1.5 font-bold">g</span>
+                {live ? (live.weight / 1000).toFixed(2) : "--"}
+                <span className="text-[20px] sm:text-[24px] ml-1.5 font-bold">kg</span>
               </span>
             </div>
           </div>
@@ -994,7 +995,7 @@ function LiveStation({
                             <div className="min-w-0">
                               <span className="text-[12px] font-bold block truncate">{visitName} on Scale</span>
                               <span className="text-[10px] opacity-80 block font-mono">
-                                {formatTimeAgo(v.visit_start)} · {v.peak_weight_g.toFixed(0)}g
+                                {formatTimeAgo(v.visit_start)} · {formatKg(v.peak_weight_g / 1000)}
                               </span>
                             </div>
                           </div>
