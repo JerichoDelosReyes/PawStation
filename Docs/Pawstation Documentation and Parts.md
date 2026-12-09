@@ -190,7 +190,7 @@ Commissioning order: connect the grounds first, then the sensors, then the servo
 |CAT_WEIGHT_G|500|Weight in grams that counts as a visit|
 |LOW_WATER_RAW|1500|Sensor reading below this means the reservoir is low|
 |SERVO_FILL_POS, SERVO_DROP_POS|20, 160 degrees|Feeder disc positions, narrower than full travel to avoid stalling|
-|DISPENSE_MS|600|Time the disc stays at the drop position|
+|DISPENSE_MS|900|Time the disc stays at the drop position|
 |PUMP_RUN_MS, PUMP_RAMPDOWN_MS|3000, 600|Pump run time and soft-stop time|
 
 ### 4.3 Behavior
