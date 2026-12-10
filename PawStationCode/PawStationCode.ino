@@ -52,7 +52,7 @@ const int LOW_WATER_RAW  = 1500;     // Raw ADC threshold: below this = low wate
 
 const int SERVO_FILL_POS = 0;       // Resting fill angle
 const int SERVO_DROP_POS = 55;      // Dispense drop angle
-const unsigned long DISPENSE_MS = 400;   // Time at the drop angle; raise if portions come out short
+const unsigned long DISPENSE_MS = 600;   // Time at the drop angle; raise if portions come out short
 
 // Pump PWM setup
 const int PUMP_PWM_FREQ    = 1000;
