@@ -543,9 +543,17 @@ const char index_html[] PROGMEM = R"rawliteral(
       <button onclick="fetch('/api/command',{method:'POST',body:JSON.stringify({command:'dispense'})})">Dispense Food</button>
       <button onclick="fetch('/api/command',{method:'POST',body:JSON.stringify({command:'pump'})})" class="btn-secondary">Run Pump (3s)</button>
       <button onclick="fetch('/api/command',{method:'POST',body:JSON.stringify({command:'tare'})})" class="btn-secondary">Zero Scale</button>
+      <button onclick="forgetNet()" style="background:#7f1d1d;color:#fff">Forget Saved Network</button>
     </div>
+    <div id="forgetMsg" style="margin-top:12px;font-size:12px;color:#8892b0"></div>
   </div>
   <script>
+    function forgetNet() {
+      if (!confirm('Forget the saved Wi-Fi network? The station will disconnect and open its setup hotspot.')) return;
+      fetch('/api/wifi/forget', {method: 'POST', headers: {'X-PawStation-Portal': '1'}})
+        .then(() => { document.getElementById('forgetMsg').textContent = 'Network forgotten. Join the PawStation setup Wi-Fi to choose a new network.'; })
+        .catch(() => { document.getElementById('forgetMsg').textContent = 'Network forgotten (connection closed). Join the PawStation setup Wi-Fi.'; });
+    }
     setInterval(() => {
       fetch('/api/telemetry').then(r => r.json()).then(d => {
         document.getElementById('w').textContent = (d.weight / 1000).toFixed(2) + ' kg';
@@ -1021,6 +1029,32 @@ void handleWifiStatus() {
   sendPortalJson(200, json);  // The password is never sent back
 }
 
+// Erase the saved network and reopen the setup hotspot (BOOT button or the local console)
+void forgetSavedWifi() {
+  Serial.println("[Wi-Fi] Saved network erased.");
+  prefs.remove("wifi_ssid");
+  prefs.remove("wifi_pass");
+  savedSsid = "";
+  savedPass = "";
+  portalState = PORTAL_IDLE;
+  portalCloseStart = 0;
+  staServicesUp = false;
+  WiFi.disconnect();
+  startPortal();
+}
+
+// Local console button: only accepts the page's own request, then answers before dropping Wi-Fi
+void handleWifiForget() {
+  if (server.header("X-PawStation-Portal") != "1") {
+    server.send(403, "application/json", "{\"error\":\"Forbidden\"}");
+    return;
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", "{\"ok\":true}");
+  delay(150);  // Let the reply leave before the connection goes away
+  forgetSavedWifi();
+}
+
 // Hold BOOT for 3 seconds (after startup) to erase saved Wi-Fi and reopen the portal
 void checkWifiResetButton(unsigned long now) {
   static unsigned long pressedSince = 0;
@@ -1035,16 +1069,8 @@ void checkWifiResetButton(unsigned long now) {
   if (handled || now - pressedSince < WIFI_RESET_HOLD_MS) return;
 
   handled = true;
-  Serial.println("[Wi-Fi] BOOT held. Saved network erased.");
-  prefs.remove("wifi_ssid");
-  prefs.remove("wifi_pass");
-  savedSsid = "";
-  savedPass = "";
-  portalState = PORTAL_IDLE;
-  portalCloseStart = 0;
-  staServicesUp = false;
-  WiFi.disconnect();
-  startPortal();
+  Serial.println("[Wi-Fi] BOOT held.");
+  forgetSavedWifi();
 }
 
 // ==============================================================================
@@ -1265,6 +1291,7 @@ void setup() {
   server.on("/api/wifi/scan", HTTP_GET, handleWifiScan);
   server.on("/api/wifi/connect", HTTP_POST, handleWifiConnect);
   server.on("/api/wifi/status", HTTP_GET, handleWifiStatus);
+  server.on("/api/wifi/forget", HTTP_POST, handleWifiForget);
 
   // Connectivity checks (Apple, Android, Windows) are redirected, which opens the popup
   server.onNotFound([]() {
